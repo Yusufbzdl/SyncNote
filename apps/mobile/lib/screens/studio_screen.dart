@@ -389,18 +389,20 @@ class _StudioScreenState extends State<StudioScreen> {
                     label: Text(isWide ? 'PDF Yükle' : 'PDF'),
                   ),
                   const SizedBox(width: 6),
-                  IconButton(
-                    tooltip: _compactOverlayMode
-                        ? 'Tam Stüdyo Modu'
-                        : 'Kompakt (Başka Uygulama Üstü) Mod',
+                  OutlinedButton.icon(
+                    onPressed: () => setState(
+                        () => _compactOverlayMode = !_compactOverlayMode),
                     icon: Icon(
                       _compactOverlayMode
                           ? Icons.open_in_full
                           : Icons.picture_in_picture_alt,
-                      size: 19,
+                      size: 16,
                     ),
-                    onPressed: () => setState(
-                        () => _compactOverlayMode = !_compactOverlayMode),
+                    label: Text(
+                      _compactOverlayMode
+                          ? 'Stüdyoya Dön'
+                          : (isWide ? 'Yüzen Çubuk' : 'Yüzen'),
+                    ),
                   ),
                   const SizedBox(width: 4),
                   FilledButton.icon(
@@ -431,50 +433,163 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
-  /// Compact companion mode for working alongside/over an external video player
+  /// Floating Overlay Bar + "Hızlı Not" ("Kaydet ve Devam Et") flow matching the video-companion design
   Widget _buildCompactFloatingMode(
     StudioController c,
     StudySession sess,
     bool isDark,
     Color borderColor,
   ) {
-    return Center(
-      child: Container(
-        margin: const EdgeInsets.all(16),
-        constraints: const BoxConstraints(maxWidth: 520),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF131624) : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFF4F46E5)),
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.layers, color: Color(0xFF6366F1), size: 18),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Kompakt Mod — Video izlerken SS alıp üzerine yazın',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+    return Stack(
+      children: [
+        // Background hint / active Hızlı Not card
+        if (_activeSsBytes != null)
+          Center(
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(16, 16, 86, 16),
+              constraints: const BoxConstraints(maxWidth: 460),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF131624) : Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFF2DD4BF), width: 1.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    blurRadius: 24,
                   ),
-                ),
-                Text(
-                  '${sess.blocks.length} not',
-                  style: const TextStyle(fontSize: 11.5, color: Colors.grey),
-                ),
-              ],
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(color: borderColor)),
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.arrow_back_ios_new, size: 16),
+                          onPressed: () => setState(() {
+                            _activeSsBytes = null;
+                            _decodedSsImage = null;
+                            _ssStrokes.clear();
+                          }),
+                        ),
+                        const Text(
+                          'Hızlı Not',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700),
+                        ),
+                        const Spacer(),
+                        Text(
+                          formatTimestamp(c.currentVideoTime),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF2DD4BF),
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: _buildScreenshotAnnotator(c, isDark, borderColor),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: _activeSsBytes != null
-                  ? _buildScreenshotAnnotator(c, isDark, borderColor)
-                  : _buildPenCanvasArea(c, sess, isDark, borderColor),
+          )
+        else
+          Center(
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(20, 20, 92, 20),
+              constraints: const BoxConstraints(maxWidth: 460),
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF131624) : Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: borderColor),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.ondemand_video,
+                      size: 42, color: Color(0xFF2DD4BF)),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Yüzen Çubuk Aktif',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Sağdaki Yüzen Çubuk’tan istediğiniz an ekran görüntüsü (SS) alıp üzerine kalemle not yazabilirsiniz. Kaydettiğiniz her not otomatik olarak SyncNote Studio’ya aktarılır.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Kaydedilen Notlar: ${sess.blocks.length}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF2DD4BF),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ],
+          ),
+
+        // Right-edge Floating Overlay Bar ("Yüzen Çubuk")
+        Positioned(
+          right: 16,
+          top: 0,
+          bottom: 0,
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF111422),
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(color: const Color(0xFF2A314A)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    blurRadius: 18,
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Ekran Görüntüsü Al (SS)',
+                    icon: const Icon(Icons.screenshot_monitor,
+                        color: Color(0xFF2DD4BF)),
+                    onPressed: _captureOtherWindowSs,
+                  ),
+                  const SizedBox(height: 8),
+                  IconButton(
+                    tooltip: 'Görsel / SS Yükle',
+                    icon: const Icon(Icons.edit_note, color: Colors.white),
+                    onPressed: _pickScreenshotFile,
+                  ),
+                  const SizedBox(height: 8),
+                  IconButton(
+                    tooltip: 'PDF Olarak Derle',
+                    icon: const Icon(Icons.picture_as_pdf_outlined,
+                        color: Color(0xFFA78BFA)),
+                    onPressed: () => _exportCompiledPdf(c, sess),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -668,9 +783,9 @@ class _StudioScreenState extends State<StudioScreen> {
                               onPressed: () =>
                                   _saveAnnotatedSs(c, canvasSize),
                               icon: const Icon(Icons.check, size: 16),
-                              label: const Text('SS + Notu Kaydet'),
+                              label: const Text('Kaydet ve Devam Et'),
                               style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF10B981),
+                                backgroundColor: const Color(0xFF14B8A6),
                                 foregroundColor: Colors.white,
                               ),
                             ),
