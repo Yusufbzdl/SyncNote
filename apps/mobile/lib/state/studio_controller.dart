@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../models/studio_models.dart';
@@ -197,32 +198,88 @@ class StudioController extends ChangeNotifier {
 
   void createSession({
     required String title,
-    required String courseId,
+    String? courseId,
+    String? customCourseTitle,
     String? videoUrl,
     String? pdfTitle,
+    Uint8List? pdfBytes,
   }) {
+    String resolvedCourseId = courseId ?? courses.first.id;
+    final customName = (customCourseTitle ?? '').trim();
+    if (customName.isNotEmpty) {
+      final existing = courses.where(
+        (c) => c.title.toLowerCase() == customName.toLowerCase(),
+      );
+      if (existing.isNotEmpty) {
+        resolvedCourseId = existing.first.id;
+      } else {
+        resolvedCourseId = 'c-${DateTime.now().millisecondsSinceEpoch}';
+        const palette = [
+          Color(0xFF6366F1),
+          Color(0xFF0EA5E9),
+          Color(0xFF10B981),
+          Color(0xFFF59E0B),
+          Color(0xFFEC4899),
+        ];
+        courses.add(
+          Course(
+            id: resolvedCourseId,
+            title: customName,
+            color: palette[courses.length % palette.length],
+          ),
+        );
+      }
+    }
+
     final id = 's-${DateTime.now().millisecondsSinceEpoch}';
     final created = StudySession(
       id: id,
-      courseId: courseId,
-      title: title.trim().isEmpty ? 'Yeni Çalışma Oturumu' : title.trim(),
+      courseId: resolvedCourseId,
+      title: title.trim().isEmpty ? 'Yeni Çalışma Notu' : title.trim(),
       videoTitle:
-          (videoUrl ?? '').isNotEmpty ? 'Ders Videosu' : 'Örnek Ders Kaydı',
+          (videoUrl ?? '').isNotEmpty ? 'Ders Videosu' : 'Harici Video',
       videoUrl: videoUrl,
       videoDurationSec: 1800,
       pdfTitle:
           (pdfTitle ?? '').isNotEmpty ? pdfTitle : 'Ders_Sunumu.pdf',
+      pdfBytes: pdfBytes,
       totalPdfPages: 12,
-      blocks: [
-        NoteBlock(
-          id: 'b-${DateTime.now().millisecondsSinceEpoch}',
-          type: NoteBlockType.heading,
-          text: title.trim().isEmpty ? 'Ders Notları' : title.trim(),
-        ),
-      ],
+      blocks: [],
     );
     sessions.insert(0, created);
     openSession(id);
+  }
+
+  void attachPdfToActiveSession(String fileName, Uint8List bytes) {
+    final sess = activeSession;
+    if (sess == null) return;
+    sess.pdfTitle = fileName;
+    sess.pdfBytes = bytes;
+    sess.lastPdfPage = 1;
+    _currentPdfPage = 1;
+    notifyListeners();
+  }
+
+  void addAnnotatedScreenshotBlock({
+    required Uint8List compositedPng,
+    required String noteText,
+    String? title,
+  }) {
+    final sess = activeSession;
+    if (sess == null) return;
+    sess.blocks.add(
+      NoteBlock(
+        id: 'b-ss-${DateTime.now().microsecondsSinceEpoch}',
+        type: NoteBlockType.snippet,
+        snippetKind: 'ss',
+        snippetTitle: title ?? 'Ekran Görüntüsü Notu',
+        imageBytes: compositedPng,
+        text: noteText,
+        timestampSec: _currentVideoTime,
+      ),
+    );
+    _syncSession(sess);
+    notifyListeners();
   }
 
   void setLayoutMode(StudioLayoutMode mode) {

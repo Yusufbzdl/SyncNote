@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 enum StudioLayoutMode { videoNote, pdfNote, triple }
@@ -37,7 +38,8 @@ class NoteBlock {
   double? timestampSec;
   int? pdfPage;
   String? snippetTitle;
-  String? snippetKind; // 'video' | 'pdf'
+  String? snippetKind; // 'video' | 'pdf' | 'ss'
+  Uint8List? imageBytes;
   String? question;
   String? answer;
 
@@ -49,6 +51,7 @@ class NoteBlock {
     this.pdfPage,
     this.snippetTitle,
     this.snippetKind,
+    this.imageBytes,
     this.question,
     this.answer,
   });
@@ -77,6 +80,7 @@ class StudySession {
   double videoDurationSec;
   double lastVideoTime;
   String? pdfTitle;
+  Uint8List? pdfBytes;
   int totalPdfPages;
   int lastPdfPage;
   String updatedAt;
@@ -92,6 +96,7 @@ class StudySession {
     this.videoDurationSec = 1800,
     this.lastVideoTime = 0,
     this.pdfTitle,
+    this.pdfBytes,
     this.totalPdfPages = 12,
     this.lastPdfPage = 1,
     this.updatedAt = 'Az önce',

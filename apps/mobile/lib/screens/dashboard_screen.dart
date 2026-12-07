@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/studio_models.dart';
 import '../state/studio_controller.dart';
@@ -16,10 +18,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF0B0F19) : const Color(0xFFF8FAFC);
-    final cardColor = isDark ? const Color(0xFF111827) : Colors.white;
+    final bgColor = isDark ? const Color(0xFF0B0E17) : const Color(0xFFF8FAFC);
+    final cardColor = isDark ? const Color(0xFF131624) : Colors.white;
     final borderColor =
-        isDark ? const Color(0xFF1F2937) : const Color(0xFFE2E8F0);
+        isDark ? const Color(0xFF23283D) : const Color(0xFFE2E8F0);
     final sessions = c.filteredSessions;
 
     return Scaffold(
@@ -40,7 +42,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF4F46E5),
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                          ),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         alignment: Alignment.center,
@@ -79,7 +83,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         icon: const Icon(Icons.edit_outlined, size: 17),
                         label: const Text('Yeni Not'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF4F46E5),
+                          backgroundColor: const Color(0xFF6366F1),
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 16, vertical: 12),
@@ -92,7 +96,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
 
-                // Search + Simple Course Filter Chips
+                // Search + Course Filter Chips
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: TextField(
@@ -154,7 +158,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: sessions.isEmpty
                       ? const Center(
                           child: Text(
-                            'Henüz not yok. "Yeni Not" ile kalemle yazmaya başlayın.',
+                            'Henüz not yok. "Yeni Not" ile başlayın.',
                             style: TextStyle(color: Colors.grey),
                           ),
                         )
@@ -203,7 +207,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                           ),
                                           const SizedBox(height: 4),
                                           Text(
-                                            '${course.title} · ${formatTimestamp(s.lastVideoTime)} · S. ${s.lastPdfPage}',
+                                            '${course.title} · ${formatTimestamp(s.lastVideoTime)} · ${s.pdfTitle ?? "PDF"}',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
@@ -238,44 +242,84 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _openNewNoteDialog(
       BuildContext context, StudioController c) async {
     final titleCtrl = TextEditingController();
-    String selectedCourse = c.courses.first.id;
+    final customCourseCtrl = TextEditingController();
+    String selectedCourseId = c.courses.first.id;
+    String? pickedPdfName;
+    Uint8List? pickedPdfBytes;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('Yeni Kalem Notu'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleCtrl,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Not Başlığı',
-                  hintText: 'Örn: Hafta 5 — Dinamik Programlama',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: selectedCourse,
-                decoration: const InputDecoration(
-                  labelText: 'Ders',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  for (final course in c.courses)
-                    DropdownMenuItem(
-                      value: course.id,
-                      child: Text(course.title),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Not Başlığı',
+                      hintText: 'Örn: Hafta 5 — Dinamik Programlama',
+                      border: OutlineInputBorder(),
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: customCourseCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Ders Adı (Yeni ders yazın veya aşağıdan seçin)',
+                      hintText: 'Örn: Yapay Zeka, Fizik 101...',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final course in c.courses)
+                        ChoiceChip(
+                          label: Text(course.title,
+                              style: const TextStyle(fontSize: 11)),
+                          selected: customCourseCtrl.text.trim().isEmpty &&
+                              selectedCourseId == course.id,
+                          onSelected: (_) {
+                            setDlg(() {
+                              customCourseCtrl.clear();
+                              selectedCourseId = course.id;
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final res = await FilePicker.platform.pickFiles(
+                        type: FileType.custom,
+                        allowedExtensions: ['pdf'],
+                        withData: true,
+                      );
+                      if (res != null && res.files.isNotEmpty) {
+                        setDlg(() {
+                          pickedPdfName = res.files.first.name;
+                          pickedPdfBytes = res.files.first.bytes;
+                        });
+                      }
+                    },
+                    icon: const Icon(Icons.upload_file, size: 18),
+                    label: Text(
+                      pickedPdfName ?? 'Ders PDF\'i Yükle (İsteğe Bağlı)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ],
-                onChanged: (v) {
-                  if (v != null) setDlg(() => selectedCourse = v);
-                },
               ),
-            ],
+            ),
           ),
           actions: [
             TextButton(
@@ -286,7 +330,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onPressed: () {
                 c.createSession(
                   title: titleCtrl.text,
-                  courseId: selectedCourse,
+                  courseId: selectedCourseId,
+                  customCourseTitle: customCourseCtrl.text,
+                  pdfTitle: pickedPdfName,
+                  pdfBytes: pickedPdfBytes,
                 );
                 Navigator.pop(ctx);
               },
