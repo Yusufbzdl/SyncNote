@@ -39,6 +39,17 @@ interface MemoryExport {
 
 const memoryExports: MemoryExport[] = [];
 
+interface MemoryUser {
+  id: string;
+  email: string;
+  name: string;
+  provider: "google" | "apple";
+  updatedAt: string;
+}
+
+const memoryUsers = new Map<string, MemoryUser>();
+const memoryBackups = new Map<string, Record<string, unknown>>();
+
 app.get("/health", async () => {
   return {
     status: "ok",
@@ -433,6 +444,99 @@ app.post<{
       : "Sunucuda GEMINI_API_KEY tanımlı değil; el yazınızı aşağıda onaylayıp ekleyebilirsiniz.",
   };
 });
+
+/**
+ * Google / Apple (iOS) OAuth sign-in endpoint.
+ * Upserts user in PostgreSQL (via Prisma) or in-memory fallback and returns user + session token.
+ */
+app.post<{
+  Body: {
+    provider?: "google" | "apple";
+    email?: string;
+    name?: string;
+  };
+}>("/api/auth/oauth", async (request, reply) => {
+  const { provider = "google", email, name } = request.body ?? {};
+  if (!email || !email.includes("@")) {
+    return reply.code(400).send({ error: "Geçerli bir e-posta adresi gerekli." });
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const displayName = (name ?? "").trim() || normalizedEmail.split("@")[0];
+  const userId = `usr-${crypto
+    .createHash("sha256")
+    .update(normalizedEmail)
+    .digest("hex")
+    .slice(0, 16)}`;
+
+  if (prisma) {
+    const user = await prisma.user.upsert({
+      where: { email: normalizedEmail },
+      update: { name: displayName },
+      create: {
+        id: userId,
+        email: normalizedEmail,
+        name: displayName,
+      },
+    });
+    return {
+      user: { ...user, provider },
+      token: `sn-tok-${user.id}`,
+    };
+  }
+
+  const memUser: MemoryUser = {
+    id: userId,
+    email: normalizedEmail,
+    name: displayName,
+    provider,
+    updatedAt: new Date().toISOString(),
+  };
+  memoryUsers.set(userId, memUser);
+  return {
+    user: memUser,
+    token: `sn-tok-${userId}`,
+  };
+});
+
+/**
+ * Cloud backup & restore so deleting/reinstalling the app never loses user notebooks.
+ */
+app.post<{
+  Params: { userId: string };
+  Body: Record<string, unknown>;
+}>("/api/backup/:userId", async (request) => {
+  const { userId } = request.params;
+  const payload = request.body ?? {};
+  const backupFile = path.join(UPLOAD_DIR, `backup-${path.basename(userId)}.json`);
+  const record = {
+    userId,
+    backedUpAt: new Date().toISOString(),
+    ...payload,
+  };
+  memoryBackups.set(userId, record);
+  await fs.writeFile(backupFile, JSON.stringify(record), "utf-8");
+  return { ok: true, backedUpAt: record.backedUpAt };
+});
+
+app.get<{ Params: { userId: string } }>(
+  "/api/backup/:userId",
+  async (request, reply) => {
+    const { userId } = request.params;
+    const mem = memoryBackups.get(userId);
+    if (mem) return mem;
+
+    const backupFile = path.join(UPLOAD_DIR, `backup-${path.basename(userId)}.json`);
+    try {
+      const raw = await fs.readFile(backupFile, "utf-8");
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      memoryBackups.set(userId, parsed);
+      return parsed;
+    } catch {
+      return reply.code(404).send({ error: "No cloud backup found for user" });
+    }
+  }
+);
 
 const port = Number(process.env.PORT ?? 4000);
 

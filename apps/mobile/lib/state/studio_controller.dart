@@ -43,6 +43,12 @@ class StudioController extends ChangeNotifier {
   String _syncLabel = 'Yerel';
   String get syncLabel => _syncLabel;
 
+  AuthUser? _currentUser;
+  AuthUser? get currentUser => _currentUser;
+
+  String? _lastBackupAt;
+  String? get lastBackupAt => _lastBackupAt;
+
   final List<Course> courses = [
     const Course(
       id: 'c-1',
@@ -671,6 +677,199 @@ class StudioController extends ChangeNotifier {
     return record;
   }
 
+  Future<bool> signInWithProvider({
+    required String provider, // 'google' | 'apple'
+    required String email,
+    String? name,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail.contains('@')) return false;
+
+    AuthUser user = AuthUser(
+      id: 'usr-${cleanEmail.hashCode.abs()}',
+      email: cleanEmail,
+      name: (name ?? '').trim().isNotEmpty
+          ? name!.trim()
+          : cleanEmail.split('@').first,
+      provider: provider,
+    );
+
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$apiBase/api/auth/oauth'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'provider': provider,
+              'email': cleanEmail,
+              'name': user.name,
+            }),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final u = data['user'] as Map<String, dynamic>?;
+        if (u != null) {
+          user = AuthUser(
+            id: (u['id'] ?? user.id).toString(),
+            email: (u['email'] ?? user.email).toString(),
+            name: (u['name'] ?? user.name).toString(),
+            provider: (u['provider'] ?? provider).toString(),
+          );
+        }
+      }
+    } catch (_) {
+      // Offline fallback keeps signed-in state locally
+    }
+
+    _currentUser = user;
+    _syncLabel = 'Bulut Aktif';
+    notifyListeners();
+
+    // Check if an existing cloud backup exists and restore it if found, else back up now
+    final restored = await restoreFromCloud();
+    if (!restored) {
+      await backupToCloud();
+    }
+    return true;
+  }
+
+  void signOut() {
+    _currentUser = null;
+    _lastBackupAt = null;
+    _syncLabel = 'Yerel';
+    notifyListeners();
+  }
+
+  Future<bool> backupToCloud() async {
+    final user = _currentUser;
+    if (user == null) return false;
+
+    final payload = {
+      'courses': courses
+          .map((c) => {
+                'id': c.id,
+                'title': c.title,
+                'color': c.color.toARGB32(),
+              })
+          .toList(),
+      'sessions': sessions
+          .map((s) => {
+                'id': s.id,
+                'courseId': s.courseId,
+                'title': s.title,
+                'pdfTitle': s.pdfTitle,
+                'lastVideoTime': s.lastVideoTime,
+                'lastPdfPage': s.lastPdfPage,
+                'updatedAt': s.updatedAt,
+                'blocks': s.blocks
+                    .map((b) => {
+                          'id': b.id,
+                          'type': b.type.name,
+                          'text': b.text,
+                          'timestampSec': b.timestampSec,
+                          'pdfPage': b.pdfPage,
+                          'snippetTitle': b.snippetTitle,
+                          'snippetKind': b.snippetKind,
+                          'imageBase64': b.imageBytes != null
+                              ? base64Encode(b.imageBytes!)
+                              : null,
+                        })
+                    .toList(),
+              })
+          .toList(),
+    };
+
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$apiBase/api/backup/${user.id}'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        _lastBackupAt = (data['backedUpAt'] ?? 'Az önce').toString();
+        _syncLabel = 'Buluta Yedeklendi';
+        notifyListeners();
+        return true;
+      }
+    } catch (_) {
+      // Ignore if offline
+    }
+    return false;
+  }
+
+  Future<bool> restoreFromCloud() async {
+    final user = _currentUser;
+    if (user == null) return false;
+
+    try {
+      final res = await http
+          .get(Uri.parse('$apiBase/api/backup/${user.id}'))
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode != 200) return false;
+
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final rawCourses = data['courses'] as List<dynamic>?;
+      final rawSessions = data['sessions'] as List<dynamic>?;
+      if (rawSessions == null || rawSessions.isEmpty) return false;
+
+      if (rawCourses != null && rawCourses.isNotEmpty) {
+        courses
+          ..clear()
+          ..addAll(rawCourses.whereType<Map<String, dynamic>>().map(
+                (c) => Course(
+                  id: (c['id'] ?? '').toString(),
+                  title: (c['title'] ?? 'Ders').toString(),
+                  color: Color((c['color'] as num?)?.toInt() ?? 0xFF4F46E5),
+                ),
+              ));
+      }
+
+      sessions
+        ..clear()
+        ..addAll(rawSessions.whereType<Map<String, dynamic>>().map((s) {
+          final rawBlocks = s['blocks'] as List<dynamic>? ?? [];
+          return StudySession(
+            id: (s['id'] ?? '').toString(),
+            courseId: (s['courseId'] ?? courses.first.id).toString(),
+            title: (s['title'] ?? 'Ders Notu').toString(),
+            pdfTitle: s['pdfTitle']?.toString(),
+            lastVideoTime: (s['lastVideoTime'] as num?)?.toDouble() ?? 0,
+            lastPdfPage: (s['lastPdfPage'] as num?)?.toInt() ?? 1,
+            updatedAt: (s['updatedAt'] ?? 'Yedekten').toString(),
+            blocks: rawBlocks.whereType<Map<String, dynamic>>().map((b) {
+              final imgB64 = b['imageBase64']?.toString();
+              return NoteBlock(
+                id: (b['id'] ?? '').toString(),
+                type: NoteBlockType.values.firstWhere(
+                  (e) => e.name == b['type'],
+                  orElse: () => NoteBlockType.note,
+                ),
+                text: (b['text'] ?? '').toString(),
+                timestampSec: (b['timestampSec'] as num?)?.toDouble(),
+                pdfPage: (b['pdfPage'] as num?)?.toInt(),
+                snippetTitle: b['snippetTitle']?.toString(),
+                snippetKind: b['snippetKind']?.toString(),
+                imageBytes:
+                    imgB64 != null && imgB64.isNotEmpty ? base64Decode(imgB64) : null,
+              );
+            }).toList(),
+          );
+        }));
+
+      _lastBackupAt = (data['backedUpAt'] ?? 'Yedekten yüklendi').toString();
+      _syncLabel = 'Yedekten Geri Yüklendi';
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _syncSession(StudySession sess) async {
     _syncLabel = 'Senkronize ediliyor...';
     notifyListeners();
@@ -689,6 +888,9 @@ class StudioController extends ChangeNotifier {
           )
           .timeout(const Duration(seconds: 3));
       _syncLabel = res.statusCode == 200 ? 'Buluta Kaydedildi' : 'Yerel';
+      if (_currentUser != null) {
+        await backupToCloud();
+      }
     } catch (_) {
       _syncLabel = 'Yerel';
     }

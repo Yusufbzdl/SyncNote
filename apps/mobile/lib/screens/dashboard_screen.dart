@@ -77,6 +77,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         onPressed: c.toggleTheme,
                       ),
+                      const SizedBox(width: 4),
+                      if (c.currentUser == null)
+                        OutlinedButton.icon(
+                          onPressed: () => _openAuthDialog(context, c),
+                          icon: const Icon(Icons.cloud_off_outlined, size: 16),
+                          label: const Text('Giriş / Yedek'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 11),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        )
+                      else
+                        OutlinedButton.icon(
+                          onPressed: () => _openAccountSheet(context, c),
+                          icon: const Icon(Icons.cloud_done_outlined,
+                              size: 16, color: Color(0xFF10B981)),
+                          label: Text(
+                            c.currentUser!.name,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color(0xFF10B981)),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 11),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
                       const SizedBox(width: 6),
                       FilledButton.icon(
                         onPressed: () => _openNewNoteDialog(context, c),
@@ -341,6 +373,211 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _openAuthDialog(
+      BuildContext context, StudioController c) async {
+    final emailCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    bool busy = false;
+    String? errorMsg;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.cloud_sync_outlined, color: Color(0xFF6366F1)),
+              SizedBox(width: 8),
+              Text('Bulut Yedekleme & Giriş'),
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Uygulama silinse bile tüm defterleriniz, PDF’leriniz ve ekran görüntüsü notlarınız hesabınızda güvende kalır.',
+                  style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'E-posta Adresiniz',
+                    hintText: 'ornek@gmail.com veya iCloud',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Ad Soyad (İsteğe Bağlı)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(errorMsg!,
+                      style:
+                          const TextStyle(color: Colors.redAccent, fontSize: 12)),
+                ],
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          if (!emailCtrl.text.contains('@')) {
+                            setDlg(() =>
+                                errorMsg = 'Lütfen geçerli bir e-posta girin.');
+                            return;
+                          }
+                          setDlg(() {
+                            busy = true;
+                            errorMsg = null;
+                          });
+                          await c.signInWithProvider(
+                            provider: 'google',
+                            email: emailCtrl.text,
+                            name: nameCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                  icon: const Icon(Icons.g_mobiledata, size: 22),
+                  label: const Text('Google ile Giriş Yap'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          if (!emailCtrl.text.contains('@')) {
+                            setDlg(() =>
+                                errorMsg = 'Lütfen geçerli bir e-posta girin.');
+                            return;
+                          }
+                          setDlg(() {
+                            busy = true;
+                            errorMsg = null;
+                          });
+                          await c.signInWithProvider(
+                            provider: 'apple',
+                            email: emailCtrl.text,
+                            name: nameCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                  icon: const Icon(Icons.apple, size: 20),
+                  label: const Text('Apple (iOS) ile Giriş Yap'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.black,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Kapat'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAccountSheet(
+      BuildContext context, StudioController c) async {
+    final user = c.currentUser;
+    if (user == null) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              user.provider == 'apple' ? Icons.apple : Icons.g_mobiledata,
+              color: const Color(0xFF10B981),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(user.name)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('E-posta: ${user.email}', style: const TextStyle(fontSize: 13)),
+            const SizedBox(height: 6),
+            Text(
+              'Yöntem: ${user.provider == "apple" ? "Apple (iOS)" : "Google"}',
+              style: const TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Durum: ${c.syncLabel}${c.lastBackupAt != null ? " (${c.lastBackupAt})" : ""}',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF10B981)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              c.signOut();
+              Navigator.pop(ctx);
+            },
+            child: const Text('Çıkış Yap',
+                style: TextStyle(color: Colors.redAccent)),
+          ),
+          OutlinedButton(
+            onPressed: () async {
+              final ok = await c.restoreFromCloud();
+              if (ctx.mounted) {
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(ok
+                        ? 'Bulut yedeğinden tüm notlar geri yüklendi.'
+                        : 'Kayıtlı yedek bulunamadı.'),
+                  ),
+                );
+              }
+            },
+            child: const Text('Yedekten Geri Yükle'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final ok = await c.backupToCloud();
+              if (ctx.mounted) {
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(ok
+                        ? 'Tüm notlar ve SS’ler buluta yedeklendi.'
+                        : 'Yedekleme sunucusuna ulaşılamadı.'),
+                  ),
+                );
+              }
+            },
+            child: const Text('Şimdi Yedekle'),
+          ),
+        ],
       ),
     );
   }
