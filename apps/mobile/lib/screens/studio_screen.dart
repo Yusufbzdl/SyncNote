@@ -7,6 +7,7 @@ import '../models/studio_models.dart';
 import '../services/pdf_exporter.dart';
 import '../services/screen_capture.dart';
 import '../state/studio_controller.dart';
+import '../widgets/pdf_viewer_pane.dart';
 
 class StudioScreen extends StatefulWidget {
   final StudioController controller;
@@ -25,6 +26,13 @@ class _StudioScreenState extends State<StudioScreen> {
   bool _isHighlighter = false;
   bool _compactOverlayMode = false;
   bool _converting = false;
+  bool _showPdfViewer = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _showPdfViewer = widget.controller.activeSession?.pdfBytes != null;
+  }
 
   // Active Screenshot (SS) being annotated directly with the pen
   Uint8List? _activeSsBytes;
@@ -83,8 +91,13 @@ class _StudioScreenState extends State<StudioScreen> {
     if (res != null && res.files.isNotEmpty && res.files.first.bytes != null) {
       c.attachPdfToActiveSession(res.files.first.name, res.files.first.bytes!);
       if (!mounted) return;
+      setState(() {
+        _activeSsBytes = null;
+        _decodedSsImage = null;
+        _showPdfViewer = true;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('PDF yüklendi: ${res.files.first.name}')),
+        SnackBar(content: Text('PDF açıldı: ${res.files.first.name}')),
       );
     }
   }
@@ -603,11 +616,40 @@ class _StudioScreenState extends State<StudioScreen> {
     if (!isWide) {
       return Column(
         children: [
+          if (sess.pdfBytes != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    label: const Text('PDF Görüntüle',
+                        style: TextStyle(fontSize: 11.5)),
+                    selected: _showPdfViewer && _activeSsBytes == null,
+                    onSelected: (_) => setState(() {
+                      _activeSsBytes = null;
+                      _showPdfViewer = true;
+                    }),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: const Text('Kalem / SS Tuvali',
+                        style: TextStyle(fontSize: 11.5)),
+                    selected: !_showPdfViewer || _activeSsBytes != null,
+                    onSelected: (_) => setState(() => _showPdfViewer = false),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             flex: 5,
             child: _activeSsBytes != null
                 ? _buildScreenshotAnnotator(c, isDark, borderColor)
-                : _buildPenCanvasArea(c, sess, isDark, borderColor),
+                : (_showPdfViewer && sess.pdfBytes != null
+                    ? buildEmbeddedPdfView(
+                        pdfBytes: sess.pdfBytes!,
+                        fileName: sess.pdfTitle ?? 'Ders.pdf',
+                      )
+                    : _buildPenCanvasArea(c, sess, isDark, borderColor)),
           ),
           Expanded(
             flex: 5,
@@ -652,6 +694,17 @@ class _StudioScreenState extends State<StudioScreen> {
                                 fontSize: 12, fontWeight: FontWeight.w600),
                           ),
                         ),
+                        if (sess.pdfBytes != null)
+                          TextButton(
+                            onPressed: () => setState(() {
+                              _activeSsBytes = null;
+                              _showPdfViewer = !_showPdfViewer;
+                            }),
+                            child: Text(
+                              _showPdfViewer ? 'Kalem Tuvali' : 'PDF\'i Aç',
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                          ),
                         TextButton(
                           onPressed: () => _pickPdfFile(c),
                           child: const Text('Değiştir',
@@ -663,7 +716,12 @@ class _StudioScreenState extends State<StudioScreen> {
                 Expanded(
                   child: _activeSsBytes != null
                       ? _buildScreenshotAnnotator(c, isDark, borderColor)
-                      : _buildPenCanvasArea(c, sess, isDark, borderColor),
+                      : (_showPdfViewer && sess.pdfBytes != null
+                          ? buildEmbeddedPdfView(
+                              pdfBytes: sess.pdfBytes!,
+                              fileName: sess.pdfTitle ?? 'Ders.pdf',
+                            )
+                          : _buildPenCanvasArea(c, sess, isDark, borderColor)),
                 ),
               ],
             ),
