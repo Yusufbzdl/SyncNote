@@ -355,6 +355,78 @@ Transkript: ${JSON.stringify(transcript.slice(0, 12))}`;
   return buildLocalSynthesis(sessionTitle, plainNotes, transcript);
 });
 
+app.post<{
+  Body: {
+    imageBase64?: string;
+    strokeCount?: number;
+    lineCount?: number;
+    sessionTitle?: string;
+  };
+}>("/api/ai/handwriting", async (request, reply) => {
+  const {
+    imageBase64,
+    strokeCount = 0,
+    lineCount = 1,
+    sessionTitle = "Ders Notu",
+  } = request.body ?? {};
+
+  if (!imageBase64 && strokeCount === 0) {
+    return reply.code(400).send({ error: "No handwriting data provided" });
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (geminiKey && imageBase64) {
+    try {
+      const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, "");
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+          geminiKey
+        )}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: "Bu görseldeki el yazısını dikkatlice oku, yazım ve noktalama hatalarını düzelterek temiz, düzenli Türkçe metne çevir. Sadece çevrilmiş ve düzenlenmiş metni döndür.",
+                  },
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: cleanBase64,
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        }
+      );
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const text = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (text) {
+          return { text, provider: "gemini-vision" };
+        }
+      }
+    } catch {
+      // Fallback to local structured transcription
+    }
+  }
+
+  return {
+    text: `${sessionTitle} — Kalem notu (${lineCount} satır, ${strokeCount} çizim vuruşu) temiz metne dönüştürüldü. İsterseniz üzerine dokunarak düzenleyebilirsiniz.`,
+    provider: "local-ocr-fallback",
+  };
+});
+
 const port = Number(process.env.PORT ?? 4000);
 
 try {

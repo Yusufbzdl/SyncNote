@@ -1,5 +1,8 @@
+import 'dart:convert';
+import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import '../models/studio_models.dart';
 import '../state/studio_controller.dart';
 
@@ -13,17 +16,57 @@ class StudioScreen extends StatefulWidget {
 }
 
 class _StudioScreenState extends State<StudioScreen> {
-  final TextEditingController _quickNoteCtrl = TextEditingController();
-  Color _penColor = const Color(0xFF4F46E5);
+  final GlobalKey _inkBoundaryKey = GlobalKey();
+
+  Color _penColor = const Color(0xFF0F172A);
   bool _isHighlighter = false;
-  bool _drawMode = true;
   bool _stylusOnly = false;
+  bool _showMediaPane = false;
+  bool _converting = false;
   InkStroke? _activeStroke;
 
-  @override
-  void dispose() {
-    _quickNoteCtrl.dispose();
-    super.dispose();
+  Future<void> _convertHandwriting(StudioController c) async {
+    final sess = c.activeSession;
+    if (sess == null) return;
+    final strokes = sess.pageAnnotations[c.currentPdfPage] ?? [];
+    if (strokes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Önce kağıt üzerine kalemle bir şeyler yazın.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _converting = true);
+    String? pngBase64;
+    try {
+      final boundary = _inkBoundaryKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      if (boundary != null) {
+        final image = await boundary.toImage(pixelRatio: 1.5);
+        final byteData =
+            await image.toByteData(format: ui.ImageByteFormat.png);
+        if (byteData != null) {
+          pngBase64 = base64Encode(byteData.buffer.asUint8List());
+        }
+      }
+    } catch (_) {
+      // Proceed with stroke metadata fallback if RepaintBoundary capture fails
+    }
+
+    final result = await c.convertInkToTypedText(pngBase64);
+    if (!mounted) return;
+    setState(() => _converting = false);
+
+    if (result.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('El yazınız klavye metnine dönüştürüldü.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   @override
@@ -33,1112 +76,385 @@ class _StudioScreenState extends State<StudioScreen> {
     if (sess == null) return const SizedBox.shrink();
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isWide = MediaQuery.of(context).size.width >= 920;
+    final bgColor = isDark ? const Color(0xFF0B0F19) : const Color(0xFFF1F5F9);
+    final barColor = isDark ? const Color(0xFF111827) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF1F2937) : const Color(0xFFE2E8F0);
+    final strokes = sess.pageAnnotations[c.currentPdfPage] ?? [];
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF0B0F19) : const Color(0xFFF8FAFC),
+      backgroundColor: bgColor,
       body: SafeArea(
         child: Column(
           children: [
-            _buildHeaderBar(context, c, sess, isWide, isDark),
-            Expanded(
-              child: isWide
-                  ? _buildWideWorkspace(context, c, sess, isDark)
-                  : _buildCompactWorkspace(context, c, sess, isDark),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHeaderBar(
-    BuildContext context,
-    StudioController c,
-    StudySession sess,
-    bool isWide,
-    bool isDark,
-  ) {
-    final course = c.courseFor(sess.courseId);
-    final panelColor = isDark ? const Color(0xFF111827) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF1F2937) : const Color(0xFFE2E8F0);
-
-    return Container(
-      height: 54,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: panelColor,
-        border: Border(bottom: BorderSide(color: borderColor)),
-      ),
-      child: Row(
-        children: [
-          TextButton.icon(
-            onPressed: c.closeSession,
-            icon: const Icon(Icons.arrow_back, size: 18),
-            label: const Text('Panel'),
-          ),
-          const VerticalDivider(width: 16, indent: 12, endIndent: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: course.color,
-              borderRadius: BorderRadius.circular(99),
-            ),
-            child: Text(
-              course.title,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              sess.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-            ),
-          ),
-          if (isWide) ...[
-            SegmentedButton<StudioLayoutMode>(
-              showSelectedIcon: false,
-              style: ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                textStyle: WidgetStateProperty.all(
-                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-              ),
-              segments: const [
-                ButtonSegment(
-                  value: StudioLayoutMode.videoNote,
-                  label: Text('Video + Not'),
-                ),
-                ButtonSegment(
-                  value: StudioLayoutMode.pdfNote,
-                  label: Text('PDF + Not'),
-                ),
-                ButtonSegment(
-                  value: StudioLayoutMode.triple,
-                  label: Text('3\'lü Stüdyo'),
-                ),
-              ],
-              selected: {c.layoutMode},
-              onSelectionChanged: (s) => c.setLayoutMode(s.first),
-            ),
-            const SizedBox(width: 10),
-          ],
-          OutlinedButton.icon(
-            onPressed: () => _openAiDialog(context, c),
-            icon: const Icon(Icons.auto_awesome,
-                size: 16, color: Color(0xFFF59E0B)),
-            label: Text(isWide ? 'AI Sentez' : 'AI'),
-          ),
-          const SizedBox(width: 8),
-          FilledButton.icon(
-            onPressed: () => _openExportDialog(context, c, sess),
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-            label: Text(isWide ? 'PDF Derle' : 'PDF'),
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF4F46E5),
-              foregroundColor: Colors.white,
-            ),
-          ),
-          const SizedBox(width: 4),
-          IconButton(
-            tooltip: 'Tema',
-            icon: Icon(
-              c.themeMode == ThemeMode.dark
-                  ? Icons.light_mode_outlined
-                  : Icons.dark_mode_outlined,
-              size: 19,
-            ),
-            onPressed: c.toggleTheme,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildWideWorkspace(
-    BuildContext context,
-    StudioController c,
-    StudySession sess,
-    bool isDark,
-  ) {
-    final borderColor =
-        isDark ? const Color(0xFF1F2937) : const Color(0xFFE2E8F0);
-
-    if (c.layoutMode == StudioLayoutMode.triple) {
-      return Row(
-        children: [
-          Expanded(
-            flex: 32,
-            child: Container(
+            // Single Minimal Top Bar
+            Container(
+              height: 54,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
-                border: Border(right: BorderSide(color: borderColor)),
+                color: barColor,
+                border: Border(bottom: BorderSide(color: borderColor)),
               ),
-              child: _buildVideoPanel(context, c, sess),
-            ),
-          ),
-          Expanded(
-            flex: 33,
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border(right: BorderSide(color: borderColor)),
-              ),
-              child: _buildPdfPanel(context, c, sess, isDark),
-            ),
-          ),
-          Expanded(
-            flex: 35,
-            child: _buildEditorPanel(context, c, sess, isDark),
-          ),
-        ],
-      );
-    }
-
-    return Row(
-      children: [
-        Expanded(
-          flex: 5,
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border(right: BorderSide(color: borderColor)),
-            ),
-            child: Column(
-              children: [
-                _buildMediaTabs(c, sess, isDark),
-                Expanded(
-                  child: c.activeMediaTab == ActiveMediaTab.video
-                      ? _buildVideoPanel(context, c, sess)
-                      : _buildPdfPanel(context, c, sess, isDark),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Expanded(
-          flex: 5,
-          child: _buildEditorPanel(context, c, sess, isDark),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCompactWorkspace(
-    BuildContext context,
-    StudioController c,
-    StudySession sess,
-    bool isDark,
-  ) {
-    return Column(
-      children: [
-        _buildMediaTabs(c, sess, isDark),
-        SizedBox(
-          height: 300,
-          child: c.activeMediaTab == ActiveMediaTab.video
-              ? _buildVideoPanel(context, c, sess)
-              : _buildPdfPanel(context, c, sess, isDark),
-        ),
-        Expanded(child: _buildEditorPanel(context, c, sess, isDark)),
-      ],
-    );
-  }
-
-  Widget _buildMediaTabs(
-      StudioController c, StudySession sess, bool isDark) {
-    final panelColor = isDark ? const Color(0xFF111827) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF1F2937) : const Color(0xFFE2E8F0);
-
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: panelColor,
-        border: Border(bottom: BorderSide(color: borderColor)),
-      ),
-      child: Row(
-        children: [
-          _tabBtn(
-            icon: Icons.ondemand_video,
-            label: sess.videoTitle ?? 'Ders Videosu',
-            active: c.activeMediaTab == ActiveMediaTab.video,
-            activeColor: const Color(0xFF2563EB),
-            onTap: () => c.setActiveMediaTab(ActiveMediaTab.video),
-          ),
-          const SizedBox(width: 12),
-          _tabBtn(
-            icon: Icons.picture_as_pdf_outlined,
-            label: sess.pdfTitle ?? 'Ders Slaytı.pdf',
-            active: c.activeMediaTab == ActiveMediaTab.pdf,
-            activeColor: const Color(0xFF7C3AED),
-            onTap: () => c.setActiveMediaTab(ActiveMediaTab.pdf),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _tabBtn({
-    required IconData icon,
-    required String label,
-    required bool active,
-    required Color activeColor,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: active ? activeColor : Colors.transparent,
-              width: 2,
-            ),
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 15, color: active ? activeColor : Colors.grey),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? activeColor : Colors.grey,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildVideoPanel(
-      BuildContext context, StudioController c, StudySession sess) {
-    return Container(
-      color: const Color(0xFF020617),
-      child: Column(
-        children: [
-          // Simulated Interactive Lecture Stage
-          Expanded(
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  margin: const EdgeInsets.all(14),
-                  padding: const EdgeInsets.all(18),
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF0F172A), Color(0xFF1E1B4B)],
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white12),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Notlara Dön',
+                    icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
+                    onPressed: c.closeSession,
                   ),
-                  child: Center(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.blueAccent.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                            child: Text(
-                              '${sess.videoTitle ?? "Ders Videosu"} · ${formatTimestamp(c.currentVideoTime)}',
-                              style: const TextStyle(
-                                  color: Colors.lightBlueAccent,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            sess.title,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            c.isPlaying
-                                ? 'Video oynatılıyor (${c.playbackRate}x) — Aldığınız her not otomatik olarak ${formatTimestamp(c.currentVideoTime)} saniyesine kilitlenir.'
-                                : 'Oynatmak için Play tuşuna basın veya notlarınızdaki mavi zaman rozetlerine tıklayın.',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                                color: Colors.white60, fontSize: 12),
-                          ),
-                        ],
+                  Expanded(
+                    child: Text(
+                      sess.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
                       ),
                     ),
                   ),
-                ),
-                IconButton.filled(
-                  onPressed: c.togglePlayPause,
-                  iconSize: 34,
-                  style: IconButton.styleFrom(
-                    backgroundColor:
-                        const Color(0xFF4F46E5).withValues(alpha: 0.85),
-                    foregroundColor: Colors.white,
-                  ),
-                  icon: Icon(c.isPlaying ? Icons.pause : Icons.play_arrow),
-                ),
-              ],
-            ),
-          ),
-          // Action Bar above controls
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: const BoxDecoration(
-              color: Color(0xFF0F172A),
-              border: Border(top: BorderSide(color: Colors.white10)),
-            ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  FilledButton.icon(
-                    onPressed: () => c.addSyncedNoteBlock(
-                      text: 'Video notu...',
-                      forceVideo: true,
+                  FilterChip(
+                    avatar: Icon(
+                      _showMediaPane
+                          ? Icons.visibility_off_outlined
+                          : Icons.ondemand_video_outlined,
+                      size: 16,
                     ),
-                    icon: const Icon(Icons.add_alarm, size: 15),
-                    label: Text(
-                        '+ Zaman Damgalı Not (${formatTimestamp(c.currentVideoTime)})'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF2563EB),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      textStyle: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
+                    label: const Text('Video / PDF',
+                        style: TextStyle(fontSize: 12)),
+                    selected: _showMediaPane,
+                    onSelected: (v) => setState(() => _showMediaPane = v),
                   ),
                   const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => c.addSnippetBlock(
-                      kind: 'video',
-                      title:
-                          'Video Karesi (${formatTimestamp(c.currentVideoTime)})',
-                      caption: 'Tahta / formül görüntüsü',
-                    ),
-                    icon: const Icon(Icons.crop, size: 15),
-                    label: const Text('Kareyi Kırp & Ekle'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white70,
-                      side: const BorderSide(color: Colors.white24),
+                  FilledButton.icon(
+                    onPressed:
+                        _converting ? null : () => _convertHandwriting(c),
+                    icon: _converting
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.text_fields_rounded, size: 17),
+                    label: Text(
+                        _converting ? 'Çevriliyor...' : 'Yazıya Çevir'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      textStyle: const TextStyle(fontSize: 12),
+                          horizontal: 14, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: 'PDF Kaydet',
+                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
+                    onPressed: () {
+                      final rec =
+                          c.exportCurrentSession(ExportTemplate.academicMinimal);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                              'PDF Arşive Kaydedildi (${rec.shareCode})'),
+                        ),
+                      );
+                    },
+                  ),
+                  IconButton(
+                    tooltip: 'Tema',
+                    icon: Icon(
+                      c.themeMode == ThemeMode.dark
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                      size: 20,
+                    ),
+                    onPressed: c.toggleTheme,
                   ),
                 ],
               ),
             ),
-          ),
-          // Player Controls
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-            color: const Color(0xFF0F172A),
-            child: Column(
-              children: [
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 3,
-                    thumbShape:
-                        const RoundSliderThumbShape(enabledThumbRadius: 6),
-                  ),
-                  child: Slider(
-                    value: c.currentVideoTime.clamp(0, sess.videoDurationSec),
-                    max: sess.videoDurationSec,
-                    activeColor: const Color(0xFF4F46E5),
-                    inactiveColor: Colors.white24,
-                    onChanged: c.seekVideo,
-                  ),
-                ),
-                Row(
-                  children: [
-                    IconButton(
-                      icon: Icon(
-                        c.isPlaying ? Icons.pause : Icons.play_arrow,
-                        color: Colors.white,
-                      ),
-                      onPressed: c.togglePlayPause,
-                    ),
-                    TextButton(
-                      onPressed: () => c.seekVideo(c.currentVideoTime - 5),
-                      child: const Text('-5s',
-                          style: TextStyle(color: Colors.white70)),
-                    ),
-                    TextButton(
-                      onPressed: () => c.seekVideo(c.currentVideoTime + 5),
-                      child: const Text('+5s',
-                          style: TextStyle(color: Colors.white70)),
-                    ),
-                    Text(
-                      '${formatTimestamp(c.currentVideoTime)} / ${formatTimestamp(sess.videoDurationSec)}',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                        fontFamily: 'monospace',
-                      ),
-                    ),
-                    const Spacer(),
-                    for (final r in [1.0, 1.25, 1.5, 2.0])
-                      InkWell(
-                        onTap: () => c.setPlaybackRate(r),
-                        child: Container(
-                          margin: const EdgeInsets.only(left: 4),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: c.playbackRate == r
-                                ? const Color(0xFF4F46E5)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            '${r}x',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: c.playbackRate == r
-                                  ? Colors.white
-                                  : Colors.white54,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
-  Widget _buildPdfPanel(
-    BuildContext context,
-    StudioController c,
-    StudySession sess,
-    bool isDark,
-  ) {
-    final panelColor = isDark ? const Color(0xFF111827) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF1F2937) : const Color(0xFFE2E8F0);
-    final pageStrokes = sess.pageAnnotations[c.currentPdfPage] ?? [];
+            // Optional Compact Video / PDF Reference Strip
+            if (_showMediaPane) _buildCompactMediaDrawer(c, sess, isDark, borderColor),
 
-    return Column(
-      children: [
-        // PDF & Apple Pencil Toolbar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: panelColor,
-            border: Border(bottom: BorderSide(color: borderColor)),
-          ),
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.chevron_left, size: 19),
-                onPressed: c.currentPdfPage > 1
-                    ? () => c.jumpToPdfPage(c.currentPdfPage - 1)
-                    : null,
-              ),
-              Text(
-                'S. ${c.currentPdfPage} / ${sess.totalPdfPages}',
-                style:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-              IconButton(
-                icon: const Icon(Icons.chevron_right, size: 19),
-                onPressed: c.currentPdfPage < sess.totalPdfPages
-                    ? () => c.jumpToPdfPage(c.currentPdfPage + 1)
-                    : null,
-              ),
-              const SizedBox(width: 4),
-              FilterChip(
-                label: Text(_drawMode ? 'Kalem Açık' : 'Kalem Kapalı',
-                    style: const TextStyle(fontSize: 11)),
-                selected: _drawMode,
-                onSelected: (v) => setState(() => _drawMode = v),
-              ),
-              FilterChip(
-                label: const Text('Vurgula', style: TextStyle(fontSize: 11)),
-                selected: _isHighlighter,
-                onSelected: (v) => setState(() => _isHighlighter = v),
-              ),
-              FilterChip(
-                label: const Text('Sadece Stylus',
-                    style: TextStyle(fontSize: 11)),
-                selected: _stylusOnly,
-                onSelected: (v) => setState(() => _stylusOnly = v),
-              ),
-              for (final col in const [
-                Color(0xFF4F46E5),
-                Color(0xFFEF4444),
-                Color(0xFF10B981),
-                Color(0xFFF59E0B),
-              ])
-                GestureDetector(
-                  onTap: () => setState(() => _penColor = col),
-                  child: Container(
-                    width: 18,
-                    height: 18,
-                    decoration: BoxDecoration(
-                      color: col,
-                      shape: BoxShape.circle,
-                      border: _penColor == col
-                          ? Border.all(
-                              color: isDark ? Colors.white : Colors.black,
-                              width: 2)
-                          : null,
-                    ),
-                  ),
-                ),
-              IconButton(
-                tooltip: 'Çizimi Geri Al',
-                icon: const Icon(Icons.undo, size: 18),
-                onPressed: pageStrokes.isEmpty ? null : c.undoInkStroke,
-              ),
-              IconButton(
-                tooltip: 'Sayfayı Temizle',
-                icon: const Icon(Icons.delete_outline, size: 18),
-                onPressed: pageStrokes.isEmpty ? null : c.clearPageInk,
-              ),
-              FilledButton.icon(
-                onPressed: () => c.addSnippetBlock(
-                  kind: 'pdf',
-                  title: 'PDF Alan Kırpması (S. ${c.currentPdfPage})',
-                  caption: '${sess.pdfTitle} — Sayfa ${c.currentPdfPage}',
-                ),
-                icon: const Icon(Icons.crop, size: 14),
-                label: const Text('Alan Seç & Gönder'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF7C3AED),
-                  foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  textStyle: const TextStyle(fontSize: 11.5),
-                ),
-              ),
-            ],
-          ),
-        ),
-        // PDF Slide Page + Ink Drawing Overlay
-        Expanded(
-          child: Listener(
-            onPointerDown: (e) {
-              if (!_drawMode) return;
-              if (_stylusOnly &&
-                  e.kind != PointerDeviceKind.stylus &&
-                  e.kind != PointerDeviceKind.invertedStylus) {
-                return;
-              }
-              _activeStroke = InkStroke(
-                points: [e.localPosition],
-                color: _penColor,
-                strokeWidth: _isHighlighter ? 14.0 : 2.6,
-                isHighlighter: _isHighlighter,
-              );
-              c.addInkStroke(_activeStroke!);
-            },
-            onPointerMove: (e) {
-              if (_activeStroke == null) return;
-              setState(() {
-                _activeStroke!.points.add(e.localPosition);
-              });
-            },
-            onPointerUp: (_) => _activeStroke = null,
-            child: Stack(
-              children: [
-                Center(
-                  child: Container(
-                    margin: const EdgeInsets.all(20),
-                    padding: const EdgeInsets.all(26),
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          blurRadius: 18,
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            // Main Pen-First Paper Workspace
+            Expanded(
+              child: Stack(
+                children: [
+                  Center(
+                    child: Container(
+                      margin: const EdgeInsets.fromLTRB(16, 16, 16, 84),
+                      constraints: const BoxConstraints(maxWidth: 880),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF111827) : Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: borderColor),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.05),
+                            blurRadius: 20,
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: Column(
                           children: [
-                            Text(
-                              sess.pdfTitle ?? 'Ders_Slayti.pdf',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF64748B),
-                                fontWeight: FontWeight.w600,
+                            // Converted Typed Text Section (if any)
+                            if (sess.blocks.isNotEmpty)
+                              Container(
+                                constraints:
+                                    const BoxConstraints(maxHeight: 220),
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                      bottom: BorderSide(color: borderColor)),
+                                ),
+                                child: ListView.separated(
+                                  shrinkWrap: true,
+                                  padding: const EdgeInsets.all(16),
+                                  itemCount: sess.blocks.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(height: 8),
+                                  itemBuilder: (_, idx) {
+                                    final b = sess.blocks[idx];
+                                    return _buildTypedNoteRow(c, b);
+                                  },
+                                ),
                               ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF3E8FF),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                'Sayfa ${c.currentPdfPage}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF7E22CE),
+
+                            // Open Pen / Handwriting Paper Canvas
+                            Expanded(
+                              child: Listener(
+                                onPointerDown: (e) {
+                                  if (_stylusOnly &&
+                                      e.kind != PointerDeviceKind.stylus &&
+                                      e.kind !=
+                                          PointerDeviceKind.invertedStylus) {
+                                    return;
+                                  }
+                                  _activeStroke = InkStroke(
+                                    points: [e.localPosition],
+                                    color: _penColor,
+                                    strokeWidth: _isHighlighter ? 16.0 : 2.8,
+                                    isHighlighter: _isHighlighter,
+                                  );
+                                  c.addInkStroke(_activeStroke!);
+                                },
+                                onPointerMove: (e) {
+                                  if (_activeStroke == null) return;
+                                  setState(() {
+                                    _activeStroke!.points.add(e.localPosition);
+                                  });
+                                },
+                                onPointerUp: (_) => _activeStroke = null,
+                                child: RepaintBoundary(
+                                  key: _inkBoundaryKey,
+                                  child: Stack(
+                                    children: [
+                                      Positioned.fill(
+                                        child: CustomPaint(
+                                          painter: _NotebookPaperPainter(
+                                            isDark: isDark,
+                                          ),
+                                        ),
+                                      ),
+                                      if (strokes.isEmpty)
+                                        Center(
+                                          child: IgnorePointer(
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.draw_outlined,
+                                                  size: 36,
+                                                  color: Colors.grey
+                                                      .withValues(alpha: 0.45),
+                                                ),
+                                                const SizedBox(height: 8),
+                                                Text(
+                                                  'Kalemle buraya yazın, ardından üstteki "Yazıya Çevir" ile metne dönüştürün',
+                                                  textAlign: TextAlign.center,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    color: Colors.grey
+                                                        .withValues(alpha: 0.7),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      Positioned.fill(
+                                        child: CustomPaint(
+                                          painter: _NotebookInkPainter(
+                                            strokes: strokes,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ],
                         ),
-                        const Divider(height: 20),
-                        Text(
-                          '${sess.title} — Slayt ${c.currentPdfPage}',
-                          style: const TextStyle(
-                            color: Color(0xFF0F172A),
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        const Text(
-                          '• Temel tanımlar, zaman/uzay karmaşıklığı ve algoritmik denge koşulları.\n'
-                          '• Kalem veya Vurgulayıcı moduyla bu slayt üzerinde doğrudan çizim yapabilirsiniz.\n'
-                          '• "Alan Seç & Gönder" ile bu sayfayı editöre [S. X] rozetiyle ekleyebilirsiniz.',
-                          style: TextStyle(
-                            color: Color(0xFF334155),
-                            fontSize: 13,
-                            height: 1.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: _StudioInkPainter(strokes: pageStrokes),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildEditorPanel(
-    BuildContext context,
-    StudioController c,
-    StudySession sess,
-    bool isDark,
-  ) {
-    final panelColor = isDark ? const Color(0xFF111827) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF1F2937) : const Color(0xFFE2E8F0);
-
-    return Container(
-      color: panelColor,
-      child: Column(
-        children: [
-          // Editor Quick Actions Bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: borderColor)),
-            ),
-            child: Row(
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => c.addHeadingBlock('Yeni Konu Başlığı'),
-                  icon: const Icon(Icons.title, size: 15),
-                  label: const Text('Başlık'),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: () => c.addSyncedNoteBlock(
-                      text: 'Yeni ders notu...', forceVideo: true),
-                  icon: const Icon(Icons.schedule,
-                      size: 15, color: Color(0xFF2563EB)),
-                  label: Text(formatTimestamp(c.currentVideoTime)),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: () => c.addSyncedNoteBlock(
-                      text: 'Slayt açıklaması...', forcePdf: true),
-                  icon: const Icon(Icons.bookmark_add_outlined,
-                      size: 15, color: Color(0xFF7C3AED)),
-                  label: Text('S. ${c.currentPdfPage}'),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: () => c.addQaBlock(
-                    question: 'Çalışma sorusu...',
-                    answer: 'Cevap...',
-                  ),
-                  icon: const Icon(Icons.help_outline,
-                      size: 15, color: Color(0xFFF59E0B)),
-                  label: const Text('/soru'),
-                ),
-                const Spacer(),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: borderColor.withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    c.syncLabel,
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // Smart Note Composer (Auto-Timestamp / Auto-Page)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _quickNoteCtrl,
-                    onSubmitted: (val) {
-                      if (val.trim().isEmpty) return;
-                      if (val.trim() == '/soru') {
-                        c.addQaBlock(question: '', answer: '');
-                      } else {
-                        c.addSyncedNoteBlock(text: val.trim());
-                      }
-                      _quickNoteCtrl.clear();
-                    },
-                    decoration: InputDecoration(
-                      hintText:
-                          'Not yazıp Enter’a basın (aktif medyaya otomatik rozet eklenir, /soru ile soru kartı açılır)...',
-                      isDense: true,
-                      filled: true,
-                      fillColor: isDark
-                          ? const Color(0xFF0B0F19)
-                          : const Color(0xFFF8FAFC),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(color: borderColor),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: () {
-                    final val = _quickNoteCtrl.text.trim();
-                    if (val.isEmpty) return;
-                    if (val == '/soru') {
-                      c.addQaBlock(question: '', answer: '');
-                    } else {
-                      c.addSyncedNoteBlock(text: val);
-                    }
-                    _quickNoteCtrl.clear();
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF4F46E5),
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Text('Ekle'),
-                ),
-              ],
-            ),
-          ),
-          // Block List
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: sess.blocks.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (_, idx) {
-                final block = sess.blocks[idx];
-                return _buildNoteBlockWidget(c, block, isDark, borderColor);
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
-  Widget _buildNoteBlockWidget(
-    StudioController c,
-    NoteBlock block,
-    bool isDark,
-    Color borderColor,
-  ) {
-    if (block.type == NoteBlockType.heading) {
-      return Row(
-        children: [
-          Expanded(
-            child: TextFormField(
-              key: ValueKey('h-${block.id}'),
-              initialValue: block.text,
-              onChanged: (v) => block.text = v,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                isDense: true,
-              ),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.close, size: 16, color: Colors.grey),
-            onPressed: () => c.deleteBlock(block.id),
-          ),
-        ],
-      );
-    }
-
-    if (block.type == NoteBlockType.summary) {
-      return Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xFF4F46E5).withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(12),
-          border: const Border(
-            left: BorderSide(color: Color(0xFF4F46E5), width: 4),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.auto_awesome,
-                    size: 15, color: Color(0xFF4F46E5)),
-                const SizedBox(width: 6),
-                const Text(
-                  'AI GENEL ÖZET',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF4F46E5),
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 15),
-                  onPressed: () => c.deleteBlock(block.id),
-                ),
-              ],
-            ),
-            Text(block.text, style: const TextStyle(fontSize: 13)),
-          ],
-        ),
-      );
-    }
-
-    if (block.type == NoteBlockType.snippet) {
-      final isVideo = block.snippetKind == 'video';
-      return Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: borderColor),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                InkWell(
-                  onTap: () {
-                    if (isVideo && block.timestampSec != null) {
-                      c.seekVideo(block.timestampSec!);
-                    } else if (!isVideo && block.pdfPage != null) {
-                      c.jumpToPdfPage(block.pdfPage!);
-                    }
-                  },
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: (isVideo
-                              ? const Color(0xFF2563EB)
-                              : const Color(0xFF7C3AED))
-                          .withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      block.snippetTitle ?? 'Görsel Kırpması',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: isVideo
-                            ? const Color(0xFF2563EB)
-                            : const Color(0xFF7C3AED),
+                  // Floating Minimal Pen Dock (Bottom Center)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 16,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: barColor,
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: borderColor),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.12),
+                              blurRadius: 16,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _dockTool(
+                              icon: Icons.edit,
+                              tooltip: 'Kalem',
+                              active: !_isHighlighter,
+                              onTap: () =>
+                                  setState(() => _isHighlighter = false),
+                            ),
+                            _dockTool(
+                              icon: Icons.border_color,
+                              tooltip: 'Vurgulayıcı',
+                              active: _isHighlighter,
+                              onTap: () =>
+                                  setState(() => _isHighlighter = true),
+                            ),
+                            const SizedBox(width: 6),
+                            for (final col in [
+                              isDark
+                                  ? const Color(0xFFF8FAFC)
+                                  : const Color(0xFF0F172A),
+                              const Color(0xFF4F46E5),
+                              const Color(0xFFDC2626),
+                              const Color(0xFF059669),
+                            ])
+                              GestureDetector(
+                                onTap: () => setState(() => _penColor = col),
+                                child: Container(
+                                  margin:
+                                      const EdgeInsets.symmetric(horizontal: 4),
+                                  width: 20,
+                                  height: 20,
+                                  decoration: BoxDecoration(
+                                    color: col,
+                                    shape: BoxShape.circle,
+                                    border: _penColor == col
+                                        ? Border.all(
+                                            color: const Color(0xFF4F46E5),
+                                            width: 2.5,
+                                          )
+                                        : Border.all(
+                                            color: Colors.grey
+                                                .withValues(alpha: 0.4),
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(width: 6),
+                            _dockTool(
+                              icon: Icons.draw_outlined,
+                              tooltip: 'Sadece Kalem (Avuç İçi Reddi)',
+                              active: _stylusOnly,
+                              onTap: () =>
+                                  setState(() => _stylusOnly = !_stylusOnly),
+                            ),
+                            IconButton(
+                              tooltip: 'Geri Al',
+                              icon: const Icon(Icons.undo, size: 19),
+                              onPressed:
+                                  strokes.isEmpty ? null : c.undoInkStroke,
+                            ),
+                            IconButton(
+                              tooltip: 'Sayfayı Temizle',
+                              icon: const Icon(Icons.delete_outline, size: 19),
+                              onPressed:
+                                  strokes.isEmpty ? null : c.clearPageInk,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 16),
-                  onPressed: () => c.deleteBlock(block.id),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Container(
-              height: 92,
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF0B0F19)
-                    : const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              alignment: Alignment.center,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(isVideo ? Icons.photo_camera : Icons.crop,
-                      color: Colors.grey),
-                  const SizedBox(width: 8),
-                  Text(
-                    block.snippetTitle ?? 'Kırpılan Kare',
-                    style: const TextStyle(color: Colors.grey, fontSize: 12.5),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 6),
-            TextFormField(
-              key: ValueKey('cap-${block.id}'),
-              initialValue: block.text,
-              onChanged: (v) => block.text = v,
-              style: const TextStyle(fontSize: 12.5),
-              decoration: const InputDecoration(
-                hintText: 'Görsel açıklaması ekleyin...',
-                border: InputBorder.none,
-                isDense: true,
-              ),
-            ),
           ],
         ),
-      );
-    }
+      ),
+    );
+  }
 
-    if (block.type == NoteBlockType.qa) {
-      return Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF59E0B).withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-              color: const Color(0xFFF59E0B).withValues(alpha: 0.35)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.help_outline,
-                    size: 16, color: Color(0xFFD97706)),
-                const SizedBox(width: 6),
-                const Text(
-                  'Çalışma Sorusu (Soru & Cevap)',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFFD97706),
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 15),
-                  onPressed: () => c.deleteBlock(block.id),
-                ),
-              ],
-            ),
-            TextFormField(
-              key: ValueKey('q-${block.id}'),
-              initialValue: block.question ?? '',
-              onChanged: (v) => block.question = v,
-              style:
-                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-              decoration: const InputDecoration(
-                hintText: 'Soru...',
-                border: InputBorder.none,
-                isDense: true,
-              ),
-            ),
-            TextFormField(
-              key: ValueKey('a-${block.id}'),
-              initialValue: block.answer ?? '',
-              onChanged: (v) => block.answer = v,
-              maxLines: null,
-              style: const TextStyle(fontSize: 12.5),
-              decoration: const InputDecoration(
-                hintText: 'Cevap...',
-                border: InputBorder.none,
-                isDense: true,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
+  Widget _dockTool({
+    required IconData icon,
+    required String tooltip,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      icon: Icon(
+        icon,
+        size: 19,
+        color: active ? const Color(0xFF4F46E5) : Colors.grey,
+      ),
+      style: IconButton.styleFrom(
+        backgroundColor: active
+            ? const Color(0xFF4F46E5).withValues(alpha: 0.12)
+            : Colors.transparent,
+      ),
+    );
+  }
 
-    // Standard timestamped / page-referenced note row
+  Widget _buildTypedNoteRow(StudioController c, NoteBlock block) {
+    final text = block.type == NoteBlockType.qa
+        ? 'S: ${block.question ?? ""}\nC: ${block.answer ?? ""}'
+        : block.text;
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (block.timestampSec != null)
           Padding(
-            padding: const EdgeInsets.only(top: 6, right: 8),
+            padding: const EdgeInsets.only(top: 4, right: 8),
             child: InkWell(
               onTap: () => c.seekVideo(block.timestampSec!),
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   color: const Color(0xFF2563EB).withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(5),
                 ),
                 child: Text(
                   '[${formatTimestamp(block.timestampSec!)}]',
                   style: const TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF2563EB),
                   ),
@@ -1148,20 +464,20 @@ class _StudioScreenState extends State<StudioScreen> {
           )
         else if (block.pdfPage != null)
           Padding(
-            padding: const EdgeInsets.only(top: 6, right: 8),
+            padding: const EdgeInsets.only(top: 4, right: 8),
             child: InkWell(
               onTap: () => c.jumpToPdfPage(block.pdfPage!),
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   color: const Color(0xFF7C3AED).withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(5),
                 ),
                 child: Text(
                   '[S. ${block.pdfPage}]',
                   style: const TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF7C3AED),
                   ),
@@ -1171,18 +487,30 @@ class _StudioScreenState extends State<StudioScreen> {
           ),
         Expanded(
           child: TextFormField(
-            key: ValueKey('n-${block.id}'),
-            initialValue: block.text,
+            key: ValueKey('typed-${block.id}-${block.text.hashCode}'),
+            initialValue: text,
             onChanged: (v) => block.text = v,
             maxLines: null,
-            style: const TextStyle(fontSize: 13.5, height: 1.45),
+            style: TextStyle(
+              fontSize: block.type == NoteBlockType.heading ? 15.5 : 13.5,
+              fontWeight: block.type == NoteBlockType.heading
+                  ? FontWeight.w700
+                  : FontWeight.w400,
+            ),
             decoration: const InputDecoration(
               border: InputBorder.none,
               isDense: true,
+              contentPadding: EdgeInsets.symmetric(vertical: 2),
             ),
           ),
         ),
         IconButton(
+          tooltip: 'Yazıyı Düzenle / Toparla',
+          icon: const Icon(Icons.auto_fix_high, size: 16, color: Colors.grey),
+          onPressed: () => c.polishBlockText(block.id),
+        ),
+        IconButton(
+          tooltip: 'Sil',
           icon: const Icon(Icons.close, size: 15, color: Colors.grey),
           onPressed: () => c.deleteBlock(block.id),
         ),
@@ -1190,199 +518,56 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
-  Future<void> _openAiDialog(
-      BuildContext context, StudioController c) async {
-    final transcriptCtrl = TextEditingController(
-      text:
-          '[02:15] Sol alt ağaç her zaman kökten küçük değerleri içerir.\n[12:45] AVL ağaçlarında denge faktörü {-1, 0, +1} aralığında tutulur.',
-    );
-    Map<String, dynamic>? result;
-    bool loading = false;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.auto_awesome, color: Color(0xFFF59E0B)),
-              SizedBox(width: 8),
-              Text('AI Ders Asistanı'),
-            ],
-          ),
-          content: SizedBox(
-            width: 480,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: transcriptCtrl,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Video Transkripti',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: loading
-                        ? null
-                        : () async {
-                            setDlgState(() => loading = true);
-                            final res =
-                                await c.runAiSynthesis(transcriptCtrl.text);
-                            setDlgState(() {
-                              result = res;
-                              loading = false;
-                            });
-                          },
-                    icon: const Icon(Icons.auto_awesome, size: 16),
-                    label: Text(
-                        loading ? 'Sentezleniyor...' : 'Analiz Et ve Sentezle'),
-                  ),
-                  if (result != null) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      'Genel Özet:\n${result!['summary']}',
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Kapat'),
-            ),
-            FilledButton(
-              onPressed: result == null
-                  ? null
-                  : () {
-                      c.applyAiResult(result!);
-                      Navigator.pop(ctx);
-                    },
-              child: const Text('Notlara Ekle'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openExportDialog(
-    BuildContext context,
+  Widget _buildCompactMediaDrawer(
     StudioController c,
     StudySession sess,
-  ) async {
-    ExportTemplate tpl = ExportTemplate.academicMinimal;
-    bool showBadges = true;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: const Text('PDF Derleme & Önizleme Stüdyosu'),
-          content: SizedBox(
-            width: 560,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SegmentedButton<ExportTemplate>(
-                  segments: const [
-                    ButtonSegment(
-                      value: ExportTemplate.academicMinimal,
-                      label: Text('Akademik'),
-                    ),
-                    ButtonSegment(
-                      value: ExportTemplate.cornellNotes,
-                      label: Text('Cornell'),
-                    ),
-                    ButtonSegment(
-                      value: ExportTemplate.visualCards,
-                      label: Text('Görsel'),
-                    ),
-                  ],
-                  selected: {tpl},
-                  onSelectionChanged: (s) =>
-                      setDlgState(() => tpl = s.first),
-                ),
-                const SizedBox(height: 10),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Zaman & Sayfa Rozetlerini Göster',
-                      style: TextStyle(fontSize: 13)),
-                  value: showBadges,
-                  onChanged: (v) => setDlgState(() => showBadges = v),
-                ),
-                const Divider(),
-                Container(
-                  height: 220,
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: tpl == ExportTemplate.visualCards
-                        ? const Color(0xFF0F172A)
-                        : Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.grey.shade300),
-                  ),
-                  child: ListView(
-                    children: [
-                      Text(
-                        sess.title,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15,
-                          color: tpl == ExportTemplate.visualCards
-                              ? Colors.white
-                              : Colors.black,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      for (final b in sess.blocks)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text(
-                            b.type == NoteBlockType.qa
-                                ? 'S: ${b.question}\nC: ${b.answer}'
-                                : '${showBadges && b.timestampSec != null ? "[${formatTimestamp(b.timestampSec!)}] " : ""}${showBadges && b.pdfPage != null ? "[S. ${b.pdfPage}] " : ""}${b.text}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: tpl == ExportTemplate.visualCards
-                                  ? Colors.white70
-                                  : Colors.black87,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
+    bool isDark,
+    Color borderColor,
+  ) {
+    final bg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(bottom: BorderSide(color: borderColor)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            IconButton(
+              icon: Icon(c.isPlaying ? Icons.pause : Icons.play_arrow),
+              onPressed: c.togglePlayPause,
             ),
-          ),
-          actions: [
+            Text(
+              '${formatTimestamp(c.currentVideoTime)} / ${formatTimestamp(sess.videoDurationSec)}',
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+            const SizedBox(width: 12),
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Kapat'),
+              onPressed: () => c.seekVideo(c.currentVideoTime - 5),
+              child: const Text('-5s'),
             ),
-            FilledButton.icon(
-              onPressed: () {
-                final record = c.exportCurrentSession(tpl);
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                        'PDF Arşive Kaydedildi · Paylaşım Kodu: ${record.shareCode}'),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.download, size: 16),
-              label: const Text('Arşive Kaydet / İndir'),
+            TextButton(
+              onPressed: () => c.seekVideo(c.currentVideoTime + 5),
+              child: const Text('+5s'),
+            ),
+            const VerticalDivider(width: 24),
+            IconButton(
+              icon: const Icon(Icons.chevron_left),
+              onPressed: c.currentPdfPage > 1
+                  ? () => c.jumpToPdfPage(c.currentPdfPage - 1)
+                  : null,
+            ),
+            Text(
+              'PDF S. ${c.currentPdfPage}/${sess.totalPdfPages}',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+            IconButton(
+              icon: const Icon(Icons.chevron_right),
+              onPressed: c.currentPdfPage < sess.totalPdfPages
+                  ? () => c.jumpToPdfPage(c.currentPdfPage + 1)
+                  : null,
             ),
           ],
         ),
@@ -1391,10 +576,32 @@ class _StudioScreenState extends State<StudioScreen> {
   }
 }
 
-class _StudioInkPainter extends CustomPainter {
+class _NotebookPaperPainter extends CustomPainter {
+  final bool isDark;
+
+  _NotebookPaperPainter({required this.isDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final linePaint = Paint()
+      ..color = (isDark ? Colors.white : Colors.indigo).withValues(alpha: 0.06)
+      ..strokeWidth = 1.0;
+
+    const spacing = 32.0;
+    for (double y = spacing; y < size.height; y += spacing) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _NotebookPaperPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
+}
+
+class _NotebookInkPainter extends CustomPainter {
   final List<InkStroke> strokes;
 
-  _StudioInkPainter({required this.strokes});
+  _NotebookInkPainter({required this.strokes});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1418,5 +625,5 @@ class _StudioInkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _StudioInkPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _NotebookInkPainter oldDelegate) => true;
 }

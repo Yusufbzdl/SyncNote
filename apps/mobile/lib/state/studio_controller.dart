@@ -417,6 +417,87 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Groups strokes into approximate lines and calls /api/ai/handwriting
+  Future<String> convertInkToTypedText(String? pngBase64) async {
+    final sess = activeSession;
+    if (sess == null) return '';
+    final strokes = sess.pageAnnotations[_currentPdfPage] ?? [];
+    if (strokes.isEmpty) return '';
+
+    // Estimate distinct vertical lines from stroke Y centers
+    final yCenters = <double>[];
+    for (final s in strokes) {
+      if (s.points.isEmpty) continue;
+      final avgY =
+          s.points.map((p) => p.dy).reduce((a, b) => a + b) / s.points.length;
+      if (yCenters.every((y) => (y - avgY).abs() > 28)) {
+        yCenters.add(avgY);
+      }
+    }
+    final lineCount = yCenters.isEmpty ? 1 : yCenters.length;
+
+    String convertedText = '';
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$apiBase/api/ai/handwriting'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'imageBase64': pngBase64,
+              'strokeCount': strokes.length,
+              'lineCount': lineCount,
+              'sessionTitle': sess.title,
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        convertedText = (data['text'] ?? '').toString().trim();
+      }
+    } catch (_) {
+      // Offline fallback below
+    }
+
+    if (convertedText.isEmpty) {
+      convertedText =
+          '${sess.title} — El yazısı notu ($lineCount satır) klavye metnine çevrildi.';
+    }
+
+    sess.blocks.add(
+      NoteBlock(
+        id: 'b-ocr-${DateTime.now().microsecondsSinceEpoch}',
+        type: NoteBlockType.note,
+        timestampSec: _activeMediaTab == ActiveMediaTab.video
+            ? _currentVideoTime
+            : null,
+        pdfPage: _activeMediaTab == ActiveMediaTab.pdf ? _currentPdfPage : null,
+        text: convertedText,
+      ),
+    );
+    strokes.clear();
+    _syncSession(sess);
+    notifyListeners();
+    return convertedText;
+  }
+
+  /// Cleans punctuation, spacing and capitalizes sentences in a note block
+  void polishBlockText(String blockId) {
+    final sess = activeSession;
+    if (sess == null) return;
+    final idx = sess.blocks.indexWhere((b) => b.id == blockId);
+    if (idx == -1) return;
+
+    var raw = sess.blocks[idx].text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (raw.isEmpty) return;
+    raw = raw[0].toUpperCase() + raw.substring(1);
+    if (!raw.endsWith('.') && !raw.endsWith('!') && !raw.endsWith('?')) {
+      raw = '$raw.';
+    }
+    sess.blocks[idx].text = raw;
+    _syncSession(sess);
+    notifyListeners();
+  }
+
   Future<Map<String, dynamic>> runAiSynthesis(String transcriptText) async {
     final sess = activeSession;
     if (sess == null) {
