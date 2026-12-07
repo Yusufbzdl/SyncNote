@@ -36,6 +36,7 @@ export function SmartNoteEditor({ sessionId, initialHtml }: SmartNoteEditorProps
     insertTimestampNonce,
     insertPdfRefNonce,
     pendingSnippet,
+    pendingAiPatch,
     syncStatus,
     updateSessionNotes,
   } = useStudioStore();
@@ -175,7 +176,68 @@ export function SmartNoteEditor({ sessionId, initialHtml }: SmartNoteEditorProps
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insertPdfRefNonce]);
 
-  // Listen to cropped video frame / PDF snippet insertions
+  // Listen to AI synthesis patch (summary at top, missing terms & Q&A at bottom)
+  useEffect(() => {
+    if (!pendingAiPatch || !editor) return;
+    const { summary, missingTerms, qaItems } = pendingAiPatch.payload;
+
+    const topNodes: Array<Record<string, unknown>> = [
+      {
+        type: "blockquote",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", marks: [{ type: "bold" }], text: "Genel Özet (AI): " },
+              { type: "text", text: summary },
+            ],
+          },
+        ],
+      },
+    ];
+
+    editor.chain().focus().insertContentAt(0, topNodes).run();
+
+    const endPos = editor.state.doc.content.size;
+    const bottomNodes: Array<Record<string, unknown>> = [];
+
+    if (missingTerms.length > 0) {
+      bottomNodes.push({
+        type: "heading",
+        attrs: { level: 2 },
+        content: [{ type: "text", text: "AI Tarafından Tamamlanan Kavramlar" }],
+      });
+      for (const item of missingTerms) {
+        const inlineContent: Array<Record<string, unknown>> = [];
+        if (typeof item.timestampSec === "number") {
+          inlineContent.push({
+            type: "timestampNode",
+            attrs: { seconds: item.timestampSec },
+          });
+          inlineContent.push({ type: "text", text: " " });
+        }
+        inlineContent.push({
+          type: "text",
+          marks: [{ type: "bold" }],
+          text: `${item.term}: `,
+        });
+        inlineContent.push({ type: "text", text: item.explanation });
+        bottomNodes.push({ type: "paragraph", content: inlineContent });
+      }
+    }
+
+    for (const qa of qaItems) {
+      bottomNodes.push({
+        type: "qaItemNode",
+        attrs: { question: qa.question, answer: qa.answer },
+      });
+    }
+
+    if (bottomNodes.length > 0) {
+      editor.chain().insertContentAt(endPos, bottomNodes).run();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAiPatch]);
   useEffect(() => {
     if (!pendingSnippet || !editor) return;
     editor

@@ -17,6 +17,7 @@ import { useStudioStore } from "@/store/useStudioStore";
 import { VideoPlayerPanel } from "./VideoPlayerPanel";
 import { SmartNoteEditor } from "./SmartNoteEditor";
 import { ExportModal } from "./ExportModal";
+import { AiAssistantModal } from "./AiAssistantModal";
 
 const PdfViewerPanel = dynamic(
   () => import("./PdfViewerPanel").then((m) => m.PdfViewerPanel),
@@ -46,6 +47,7 @@ export function StudioWorkspace() {
   const containerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
 
   const session = sessions.find((s) => s.id === activeSessionId);
   const course = courses.find((c) => c.id === session?.courseId);
@@ -167,9 +169,9 @@ export function StudioWorkspace() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled
-            title="Faz 4: Video transkriptinden AI ile eksikleri tamamlama"
-            className="hidden lg:inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] opacity-60 cursor-not-allowed"
+            onClick={() => setAiOpen(true)}
+            title="Video transkriptinden AI ile eksikleri tamamlama ve soru üretme"
+            className="hidden lg:inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-500" />
             AI ile Eksikleri Tamamla
@@ -272,6 +274,7 @@ export function StudioWorkspace() {
       </div>
 
       <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
+      <AiAssistantModal open={aiOpen} onClose={() => setAiOpen(false)} />
     </div>
   );
 }

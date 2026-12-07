@@ -36,6 +36,16 @@ export interface ExportedPdfRecord {
   compiledHtml: string;
 }
 
+export interface AiSynthesisPayload {
+  summary: string;
+  missingTerms: Array<{
+    term: string;
+    explanation: string;
+    timestampSec?: number;
+  }>;
+  qaItems: Array<{ question: string; answer: string }>;
+}
+
 export interface StudySession {
   id: string;
   courseId: string;
@@ -104,6 +114,7 @@ interface StudioState {
   seekRequest: SeekRequest | null;
   pdfJumpRequest: PdfJumpRequest | null;
   pendingSnippet: { snippet: PendingMediaSnippet; nonce: number } | null;
+  pendingAiPatch: { payload: AiSynthesisPayload; nonce: number } | null;
   togglePlayNonce: number;
   rewind5sNonce: number;
   insertTimestampNonce: number;
@@ -143,6 +154,7 @@ interface StudioState {
   seekToTimestamp: (seconds: number) => void;
   jumpToPdfPage: (page: number, rect?: PdfRect) => void;
   insertMediaSnippet: (snippet: PendingMediaSnippet) => Promise<void>;
+  applyAiSynthesis: (payload: AiSynthesisPayload) => void;
   triggerTogglePlay: () => void;
   triggerRewind5s: () => void;
   triggerInsertTimestamp: () => void;
@@ -235,6 +247,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   seekRequest: null,
   pdfJumpRequest: null,
   pendingSnippet: null,
+  pendingAiPatch: null,
   togglePlayNonce: 0,
   rewind5sNonce: 0,
   insertTimestampNonce: 0,
@@ -437,6 +450,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       },
     });
   },
+
+  applyAiSynthesis: (payload) =>
+    set({
+      pendingAiPatch: { payload, nonce: Date.now() },
+    }),
 
   triggerTogglePlay: () => set((s) => ({ togglePlayNonce: s.togglePlayNonce + 1 })),
   triggerRewind5s: () => set((s) => ({ rewind5sNonce: s.rewind5sNonce + 1 })),

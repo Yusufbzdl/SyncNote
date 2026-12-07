@@ -214,6 +214,147 @@ app.post<{
   return { export: record };
 });
 
+interface TranscriptSegment {
+  startSec: number;
+  text: string;
+}
+
+interface AiSynthesisResult {
+  summary: string;
+  missingTerms: Array<{ term: string; explanation: string; timestampSec?: number }>;
+  qaItems: Array<{ question: string; answer: string }>;
+  provider: "gemini" | "local-synthesizer";
+}
+
+function stripHtmlTags(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function buildLocalSynthesis(
+  sessionTitle: string,
+  plainNotes: string,
+  transcript: TranscriptSegment[]
+): AiSynthesisResult {
+  const transcriptText = transcript.map((t) => t.text).join(" ");
+  const combined = `${plainNotes} ${transcriptText}`.trim();
+
+  const summary = plainNotes
+    ? `${sessionTitle} oturumunda alınan notlar ve medya içeriği sentezlendi. Temel odak: ${plainNotes.slice(0, 180)}${plainNotes.length > 180 ? "..." : ""}`
+    : `${sessionTitle} için video transkripti ve çalışma materyalleri temel alınarak özet oluşturuldu.`;
+
+  const missingTerms: AiSynthesisResult["missingTerms"] = [];
+  if (transcript.length > 0) {
+    for (const seg of transcript.slice(0, 3)) {
+      const words = seg.text
+        .split(/\s+/)
+        .filter((w) => w.length > 5 && !plainNotes.toLowerCase().includes(w.toLowerCase()));
+      if (words.length > 0) {
+        missingTerms.push({
+          term: words[0].replace(/[.,;:!?]/g, ""),
+          explanation: seg.text,
+          timestampSec: seg.startSec,
+        });
+      }
+    }
+  }
+
+  if (missingTerms.length === 0) {
+    missingTerms.push({
+      term: "Kavram Pekiştirme",
+      explanation:
+        "Notlarınızdaki anahtar tanımları somut bir örnek ve zaman/karmaşıklık analizi ile destekleyin.",
+    });
+  }
+
+  const qaItems: AiSynthesisResult["qaItems"] = [
+    {
+      question: `${sessionTitle} konusunun temel amacı ve çalışma prensibi nedir?`,
+      answer: combined
+        ? combined.slice(0, 160) + (combined.length > 160 ? "..." : "")
+        : "Temel kavramlar, zaman/uzay karmaşıklığı ve pratik kullanım senaryoları üzerinden açıklanır.",
+    },
+    {
+      question: "Bu konuda en sık karşılaşılan kenar durum (edge case) veya hata nedir?",
+      answer:
+        "Başlangıç/sınır koşullarının (ör. dengesiz yapı veya aşırı öğrenme oranı) doğrulanmaması performans ve doğruluk kaybına yol açar.",
+    },
+  ];
+
+  return {
+    summary,
+    missingTerms,
+    qaItems,
+    provider: "local-synthesizer",
+  };
+}
+
+app.post<{
+  Body: {
+    sessionTitle?: string;
+    noteHtml?: string;
+    transcript?: TranscriptSegment[];
+  };
+}>("/api/ai/synthesize", async (request) => {
+  const {
+    sessionTitle = "Çalışma Oturumu",
+    noteHtml = "",
+    transcript = [],
+  } = request.body ?? {};
+  const plainNotes = stripHtmlTags(noteHtml);
+
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (geminiKey) {
+    try {
+      const prompt = `Sen SyncNote Studio AI Ders Asistanısın. Türkçe yanıt ver ve SADECE geçerli JSON döndür.
+Şema: {"summary": string, "missingTerms": [{"term": string, "explanation": string, "timestampSec": number}], "qaItems": [{"question": string, "answer": string}]}
+Oturum: ${sessionTitle}
+Ham Notlar: ${plainNotes || "(boş)"}
+Transkript: ${JSON.stringify(transcript.slice(0, 12))}`;
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+          geminiKey
+        )}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json" },
+          }),
+        }
+      );
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const raw = json.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<AiSynthesisResult>;
+          if (parsed.summary && Array.isArray(parsed.qaItems)) {
+            return {
+              summary: parsed.summary,
+              missingTerms: parsed.missingTerms ?? [],
+              qaItems: parsed.qaItems,
+              provider: "gemini",
+            };
+          }
+        }
+      }
+    } catch {
+      // Fallback to local deterministic synthesizer
+    }
+  }
+
+  return buildLocalSynthesis(sessionTitle, plainNotes, transcript);
+});
+
 const port = Number(process.env.PORT ?? 4000);
 
 try {
