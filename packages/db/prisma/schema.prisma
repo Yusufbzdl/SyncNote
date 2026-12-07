@@ -1,0 +1,117 @@
+// schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MediaType {
+  PDF
+  VIDEO_UPLOAD
+  YOUTUBE_URL
+}
+
+enum BlockType {
+  HEADING
+  PARAGRAPH
+  BULLET
+  CALLOUT
+  CODE
+  MATH_LATEX
+  VIDEO_SNAPSHOT
+  PDF_SNIPPET
+  QA_ITEM
+}
+
+enum ExportTemplate {
+  ACADEMIC_MINIMAL
+  CORNELL_NOTES
+  VISUAL_CARDS
+}
+
+model User {
+  id        String         @id @default(uuid())
+  email     String         @unique
+  name      String
+  avatarUrl String?
+  planTier  String         @default("FREE") // FREE, PRO
+  courses   Course[]
+  sessions  StudySession[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+model Course {
+  id        String         @id @default(uuid())
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String         // Örn: "Veri Yapıları ve Algoritmalar"
+  colorHex  String         @default("#4F46E5")
+  sessions  StudySession[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+model StudySession {
+  id              String        @id @default(uuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId        String?
+  course          Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  title           String
+  lastVideoTime   Float         @default(0)
+  lastPdfPage     Int           @default(1)
+  totalPdfPages   Int?
+  summaryMarkdown String?
+  mediaSources    MediaSource[]
+  noteBlocks      NoteBlock[]
+  exports         ExportedPdf[]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+model MediaSource {
+  id           String       @id @default(uuid())
+  sessionId    String
+  session      StudySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  type         MediaType
+  title        String
+  url          String
+  storageKey   String?
+  durationSec  Float?
+  pageCount    Int?
+  transcript   Json?
+  createdAt    DateTime     @default(now())
+}
+
+model NoteBlock {
+  id           String       @id @default(uuid())
+  sessionId    String
+  session      StudySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  type         BlockType
+  orderIndex   Int
+  content      Json         // Tiptap JSON / structured block payload
+  timestampSec Float?       // Video zaman damgası (saniye)
+  pdfPage      Int?         // PDF sayfa numarası
+  pdfRect      Json?        // { x, y, width, height }
+  imageUrl     String?      // Kırpılan kare veya PDF snippet görsel URL'i
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([sessionId, orderIndex])
+}
+
+model ExportedPdf {
+  id        String         @id @default(uuid())
+  sessionId String
+  session   StudySession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  template  ExportTemplate @default(ACADEMIC_MINIMAL)
+  fileUrl   String
+  shareSlug String?        @unique
+  settings  Json?
+  createdAt DateTime       @default(now())
+}
