@@ -1,0 +1,566 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import '../models/studio_models.dart';
+
+class StudioController extends ChangeNotifier {
+  static const String apiBase = 'http://localhost:4000';
+
+  ThemeMode _themeMode = ThemeMode.light;
+  ThemeMode get themeMode => _themeMode;
+
+  String _searchQuery = '';
+  String get searchQuery => _searchQuery;
+
+  String? _selectedCourseId;
+  String? get selectedCourseId => _selectedCourseId;
+
+  String? _activeSessionId;
+  String? get activeSessionId => _activeSessionId;
+
+  StudioLayoutMode _layoutMode = StudioLayoutMode.videoNote;
+  StudioLayoutMode get layoutMode => _layoutMode;
+
+  ActiveMediaTab _activeMediaTab = ActiveMediaTab.video;
+  ActiveMediaTab get activeMediaTab => _activeMediaTab;
+
+  // Live playback state
+  double _currentVideoTime = 0;
+  double get currentVideoTime => _currentVideoTime;
+
+  bool _isPlaying = false;
+  bool get isPlaying => _isPlaying;
+
+  double _playbackRate = 1.0;
+  double get playbackRate => _playbackRate;
+
+  int _currentPdfPage = 1;
+  int get currentPdfPage => _currentPdfPage;
+
+  Timer? _playbackTimer;
+  String _syncLabel = 'Yerel';
+  String get syncLabel => _syncLabel;
+
+  final List<Course> courses = [
+    const Course(
+      id: 'c-1',
+      title: 'Veri Yapıları ve Algoritmalar',
+      color: Color(0xFF4F46E5),
+    ),
+    const Course(
+      id: 'c-2',
+      title: 'Makine Öğrenmesi',
+      color: Color(0xFF0EA5E9),
+    ),
+    const Course(
+      id: 'c-3',
+      title: 'İşletim Sistemleri',
+      color: Color(0xFF10B981),
+    ),
+  ];
+
+  final List<StudySession> sessions = [
+    StudySession(
+      id: 's-1',
+      courseId: 'c-1',
+      title: 'Hafta 4: İkili Arama Ağaçları (BST) ve AVL Dengesi',
+      videoTitle: 'BST & AVL Trees Lecture',
+      videoUrl: 'https://www.youtube.com/watch?v=pYT9F8_LFTM',
+      videoDurationSec: 2540,
+      lastVideoTime: 765,
+      pdfTitle: 'Ders_Slayti_Hafta4.pdf',
+      totalPdfPages: 14,
+      lastPdfPage: 4,
+      updatedAt: 'Bugün, 14:20',
+      blocks: [
+        NoteBlock(
+          id: 'b-1',
+          type: NoteBlockType.heading,
+          text: 'İkili Arama Ağaçları (BST) Temelleri',
+        ),
+        NoteBlock(
+          id: 'b-2',
+          type: NoteBlockType.note,
+          timestampSec: 142,
+          text:
+              'Sol alt ağaçtaki tüm düğümler kök değerinden küçük, sağ alt ağaçtaki tüm düğümler ise kök değerinden büyüktür.',
+        ),
+        NoteBlock(
+          id: 'b-3',
+          type: NoteBlockType.note,
+          pdfPage: 4,
+          text:
+              'Ortalama durumda arama ve ekleme karmaşıklığı O(log n) iken, dengesiz ağaçta en kötü durum O(n) olur.',
+        ),
+        NoteBlock(
+          id: 'b-4',
+          type: NoteBlockType.note,
+          timestampSec: 765,
+          text:
+              'AVL ağaçlarında her düğüm için denge faktörü {-1, 0, +1} aralığında tutulur ve rotasyonlarla korunur.',
+        ),
+        NoteBlock(
+          id: 'b-5',
+          type: NoteBlockType.qa,
+          question: 'AVL ağacında denge faktörü bozulduğunda ne yapılır?',
+          answer:
+              'Tekli (LL, RR) veya çiftli (LR, RL) ağaç rotasyonları uygulanarak O(log n) yükseklik korunur.',
+        ),
+      ],
+    ),
+    StudySession(
+      id: 's-2',
+      courseId: 'c-2',
+      title: 'Gradient Descent ve Kayıp Fonksiyonları',
+      videoTitle: 'Gradient Descent Step-by-Step',
+      videoUrl: 'https://www.youtube.com/watch?v=sDv4f4s2SB8',
+      videoDurationSec: 1800,
+      lastVideoTime: 410,
+      pdfTitle: 'ML_Optimizasyon_Notlari.pdf',
+      totalPdfPages: 10,
+      lastPdfPage: 2,
+      updatedAt: 'Dün, 19:45',
+      blocks: [
+        NoteBlock(
+          id: 'b-21',
+          type: NoteBlockType.heading,
+          text: 'Öğrenme Oranı (Learning Rate) Seçimi',
+        ),
+        NoteBlock(
+          id: 'b-22',
+          type: NoteBlockType.note,
+          timestampSec: 215,
+          text:
+              'Öğrenme oranı çok büyük seçilirse minimum nokta etrafında salınım yapar ve yakınsamaz.',
+        ),
+      ],
+    ),
+  ];
+
+  final List<ExportedGuide> exportedGuides = [];
+
+  StudySession? get activeSession {
+    if (_activeSessionId == null) return null;
+    for (final s in sessions) {
+      if (s.id == _activeSessionId) return s;
+    }
+    return null;
+  }
+
+  List<StudySession> get filteredSessions {
+    return sessions.where((s) {
+      final matchesCourse =
+          _selectedCourseId == null || s.courseId == _selectedCourseId;
+      final q = _searchQuery.trim().toLowerCase();
+      final matchesQuery = q.isEmpty || s.title.toLowerCase().contains(q);
+      return matchesCourse && matchesQuery;
+    }).toList();
+  }
+
+  Course courseFor(String courseId) {
+    return courses.firstWhere(
+      (c) => c.id == courseId,
+      orElse: () => courses.first,
+    );
+  }
+
+  void toggleTheme() {
+    _themeMode =
+        _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+    notifyListeners();
+  }
+
+  void setSearchQuery(String q) {
+    _searchQuery = q;
+    notifyListeners();
+  }
+
+  void selectCourse(String? courseId) {
+    _selectedCourseId = courseId;
+    notifyListeners();
+  }
+
+  void openSession(String sessionId) {
+    final target = sessions.firstWhere((s) => s.id == sessionId);
+    _activeSessionId = target.id;
+    _currentVideoTime = target.lastVideoTime;
+    _currentPdfPage = target.lastPdfPage;
+    _activeMediaTab = ActiveMediaTab.video;
+    _layoutMode = StudioLayoutMode.videoNote;
+    pauseVideo();
+    notifyListeners();
+  }
+
+  void closeSession() {
+    pauseVideo();
+    _activeSessionId = null;
+    notifyListeners();
+  }
+
+  void createSession({
+    required String title,
+    required String courseId,
+    String? videoUrl,
+    String? pdfTitle,
+  }) {
+    final id = 's-${DateTime.now().millisecondsSinceEpoch}';
+    final created = StudySession(
+      id: id,
+      courseId: courseId,
+      title: title.trim().isEmpty ? 'Yeni Çalışma Oturumu' : title.trim(),
+      videoTitle:
+          (videoUrl ?? '').isNotEmpty ? 'Ders Videosu' : 'Örnek Ders Kaydı',
+      videoUrl: videoUrl,
+      videoDurationSec: 1800,
+      pdfTitle:
+          (pdfTitle ?? '').isNotEmpty ? pdfTitle : 'Ders_Sunumu.pdf',
+      totalPdfPages: 12,
+      blocks: [
+        NoteBlock(
+          id: 'b-${DateTime.now().millisecondsSinceEpoch}',
+          type: NoteBlockType.heading,
+          text: title.trim().isEmpty ? 'Ders Notları' : title.trim(),
+        ),
+      ],
+    );
+    sessions.insert(0, created);
+    openSession(id);
+  }
+
+  void setLayoutMode(StudioLayoutMode mode) {
+    _layoutMode = mode;
+    if (mode == StudioLayoutMode.videoNote) {
+      _activeMediaTab = ActiveMediaTab.video;
+    } else if (mode == StudioLayoutMode.pdfNote) {
+      _activeMediaTab = ActiveMediaTab.pdf;
+    }
+    notifyListeners();
+  }
+
+  void setActiveMediaTab(ActiveMediaTab tab) {
+    _activeMediaTab = tab;
+    if (_layoutMode != StudioLayoutMode.triple) {
+      _layoutMode = tab == ActiveMediaTab.video
+          ? StudioLayoutMode.videoNote
+          : StudioLayoutMode.pdfNote;
+    }
+    notifyListeners();
+  }
+
+  void togglePlayPause() {
+    if (_isPlaying) {
+      pauseVideo();
+    } else {
+      playVideo();
+    }
+  }
+
+  void playVideo() {
+    if (_isPlaying) return;
+    _isPlaying = true;
+    _playbackTimer?.cancel();
+    _playbackTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      final sess = activeSession;
+      if (sess == null) return;
+      _currentVideoTime += 0.5 * _playbackRate;
+      if (_currentVideoTime >= sess.videoDurationSec) {
+        _currentVideoTime = sess.videoDurationSec;
+        pauseVideo();
+      }
+      sess.lastVideoTime = _currentVideoTime;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void pauseVideo() {
+    _isPlaying = false;
+    _playbackTimer?.cancel();
+    _playbackTimer = null;
+    notifyListeners();
+  }
+
+  void seekVideo(double seconds) {
+    final sess = activeSession;
+    if (sess == null) return;
+    _currentVideoTime = seconds.clamp(0, sess.videoDurationSec);
+    sess.lastVideoTime = _currentVideoTime;
+    _activeMediaTab = ActiveMediaTab.video;
+    if (_layoutMode == StudioLayoutMode.pdfNote) {
+      _layoutMode = StudioLayoutMode.videoNote;
+    }
+    notifyListeners();
+  }
+
+  void setPlaybackRate(double rate) {
+    _playbackRate = rate;
+    notifyListeners();
+  }
+
+  void jumpToPdfPage(int page) {
+    final sess = activeSession;
+    if (sess == null) return;
+    _currentPdfPage = page.clamp(1, sess.totalPdfPages);
+    sess.lastPdfPage = _currentPdfPage;
+    _activeMediaTab = ActiveMediaTab.pdf;
+    if (_layoutMode == StudioLayoutMode.videoNote) {
+      _layoutMode = StudioLayoutMode.pdfNote;
+    }
+    notifyListeners();
+  }
+
+  void addHeadingBlock(String title) {
+    final sess = activeSession;
+    if (sess == null) return;
+    sess.blocks.add(
+      NoteBlock(
+        id: 'b-${DateTime.now().microsecondsSinceEpoch}',
+        type: NoteBlockType.heading,
+        text: title,
+      ),
+    );
+    _syncSession(sess);
+    notifyListeners();
+  }
+
+  void addSyncedNoteBlock({
+    required String text,
+    bool forceVideo = false,
+    bool forcePdf = false,
+  }) {
+    final sess = activeSession;
+    if (sess == null) return;
+    final useVideo =
+        forceVideo || (!forcePdf && (_isPlaying || _activeMediaTab == ActiveMediaTab.video));
+
+    sess.blocks.add(
+      NoteBlock(
+        id: 'b-${DateTime.now().microsecondsSinceEpoch}',
+        type: NoteBlockType.note,
+        text: text,
+        timestampSec: useVideo ? _currentVideoTime : null,
+        pdfPage: useVideo ? null : _currentPdfPage,
+      ),
+    );
+    _syncSession(sess);
+    notifyListeners();
+  }
+
+  void addSnippetBlock({
+    required String kind, // 'video' | 'pdf'
+    required String title,
+    String caption = '',
+  }) {
+    final sess = activeSession;
+    if (sess == null) return;
+    sess.blocks.add(
+      NoteBlock(
+        id: 'b-${DateTime.now().microsecondsSinceEpoch}',
+        type: NoteBlockType.snippet,
+        snippetKind: kind,
+        snippetTitle: title,
+        text: caption,
+        timestampSec: kind == 'video' ? _currentVideoTime : null,
+        pdfPage: kind == 'pdf' ? _currentPdfPage : null,
+      ),
+    );
+    _syncSession(sess);
+    notifyListeners();
+  }
+
+  void addQaBlock({String question = '', String answer = ''}) {
+    final sess = activeSession;
+    if (sess == null) return;
+    sess.blocks.add(
+      NoteBlock(
+        id: 'b-${DateTime.now().microsecondsSinceEpoch}',
+        type: NoteBlockType.qa,
+        question: question,
+        answer: answer,
+      ),
+    );
+    _syncSession(sess);
+    notifyListeners();
+  }
+
+  void deleteBlock(String blockId) {
+    final sess = activeSession;
+    if (sess == null) return;
+    sess.blocks.removeWhere((b) => b.id == blockId);
+    _syncSession(sess);
+    notifyListeners();
+  }
+
+  void addInkStroke(InkStroke stroke) {
+    final sess = activeSession;
+    if (sess == null) return;
+    final list = sess.pageAnnotations.putIfAbsent(_currentPdfPage, () => []);
+    list.add(stroke);
+    notifyListeners();
+  }
+
+  void undoInkStroke() {
+    final sess = activeSession;
+    if (sess == null) return;
+    final list = sess.pageAnnotations[_currentPdfPage];
+    if (list != null && list.isNotEmpty) {
+      list.removeLast();
+      notifyListeners();
+    }
+  }
+
+  void clearPageInk() {
+    final sess = activeSession;
+    if (sess == null) return;
+    sess.pageAnnotations[_currentPdfPage]?.clear();
+    notifyListeners();
+  }
+
+  Future<Map<String, dynamic>> runAiSynthesis(String transcriptText) async {
+    final sess = activeSession;
+    if (sess == null) {
+      return {'summary': '', 'missingTerms': [], 'qaItems': []};
+    }
+
+    final plainNotes = sess.blocks.map((b) => b.text).join(' ');
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$apiBase/api/ai/synthesize'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'sessionTitle': sess.title,
+              'noteHtml': plainNotes,
+              'transcript': transcriptText
+                  .split('\n')
+                  .where((l) => l.trim().isNotEmpty)
+                  .map((l) => {'startSec': 0, 'text': l.trim()})
+                  .toList(),
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        return jsonDecode(res.body) as Map<String, dynamic>;
+      }
+    } catch (_) {
+      // Local fallback below
+    }
+
+    return {
+      'summary':
+          '${sess.title} oturumundaki notlar sentezlendi: Temel kavramlar, zaman/sayfa referansları ve kritik sınav noktaları bir araya getirildi.',
+      'missingTerms': [
+        {
+          'term': 'Denge & Karmaşıklık Analizi',
+          'explanation':
+              'Ortalama ve en kötü durum (worst-case) sınırlarını karşılaştırarak notlarınıza ekleyin.',
+          'timestampSec': _currentVideoTime.floor(),
+        }
+      ],
+      'qaItems': [
+        {
+          'question': '${sess.title} konusunda en kritik kural nedir?',
+          'answer':
+              'Zaman/alan dengesini koruyan temel invariants ve sınır koşullarıdır.',
+        }
+      ],
+    };
+  }
+
+  void applyAiResult(Map<String, dynamic> data) {
+    final sess = activeSession;
+    if (sess == null) return;
+
+    final summary = (data['summary'] ?? '').toString();
+    if (summary.isNotEmpty) {
+      sess.blocks.insert(
+        0,
+        NoteBlock(
+          id: 'b-ai-sum-${DateTime.now().microsecondsSinceEpoch}',
+          type: NoteBlockType.summary,
+          text: summary,
+        ),
+      );
+    }
+
+    final missing = (data['missingTerms'] as List<dynamic>? ?? []);
+    for (final item in missing) {
+      if (item is Map<String, dynamic>) {
+        sess.blocks.add(
+          NoteBlock(
+            id: 'b-ai-term-${DateTime.now().microsecondsSinceEpoch}',
+            type: NoteBlockType.note,
+            timestampSec: (item['timestampSec'] as num?)?.toDouble(),
+            text: '${item['term']}: ${item['explanation']}',
+          ),
+        );
+      }
+    }
+
+    final qas = (data['qaItems'] as List<dynamic>? ?? []);
+    for (final qa in qas) {
+      if (qa is Map<String, dynamic>) {
+        sess.blocks.add(
+          NoteBlock(
+            id: 'b-ai-qa-${DateTime.now().microsecondsSinceEpoch}',
+            type: NoteBlockType.qa,
+            question: (qa['question'] ?? '').toString(),
+            answer: (qa['answer'] ?? '').toString(),
+          ),
+        );
+      }
+    }
+
+    _syncSession(sess);
+    notifyListeners();
+  }
+
+  ExportedGuide exportCurrentSession(ExportTemplate template) {
+    final sess = activeSession!;
+    final course = courseFor(sess.courseId);
+    final code = 'SN-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final record = ExportedGuide(
+      id: 'exp-${DateTime.now().millisecondsSinceEpoch}',
+      sessionId: sess.id,
+      sessionTitle: sess.title,
+      courseTitle: course.title,
+      template: template,
+      shareCode: code,
+      createdAt: 'Az önce',
+    );
+    exportedGuides.insert(0, record);
+    notifyListeners();
+    return record;
+  }
+
+  Future<void> _syncSession(StudySession sess) async {
+    _syncLabel = 'Senkronize ediliyor...';
+    notifyListeners();
+    try {
+      final htmlBuffer = sess.blocks.map((b) => '<p>${b.text}</p>').join();
+      final res = await http
+          .patch(
+            Uri.parse('$apiBase/api/sessions/${sess.id}'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'title': sess.title,
+              'noteHtml': htmlBuffer,
+              'lastVideoTime': sess.lastVideoTime,
+              'lastPdfPage': sess.lastPdfPage,
+            }),
+          )
+          .timeout(const Duration(seconds: 3));
+      _syncLabel = res.statusCode == 200 ? 'Buluta Kaydedildi' : 'Yerel';
+    } catch (_) {
+      _syncLabel = 'Yerel';
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _playbackTimer?.cancel();
+    super.dispose();
+  }
+}
