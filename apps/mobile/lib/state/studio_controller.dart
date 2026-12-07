@@ -7,7 +7,7 @@ import '../models/studio_models.dart';
 class StudioController extends ChangeNotifier {
   static const String apiBase = 'http://localhost:4000';
 
-  ThemeMode _themeMode = ThemeMode.light;
+  ThemeMode _themeMode = ThemeMode.dark;
   ThemeMode get themeMode => _themeMode;
 
   String _searchQuery = '';
@@ -19,7 +19,7 @@ class StudioController extends ChangeNotifier {
   String? _activeSessionId;
   String? get activeSessionId => _activeSessionId;
 
-  StudioLayoutMode _layoutMode = StudioLayoutMode.videoNote;
+  StudioLayoutMode _layoutMode = StudioLayoutMode.triple;
   StudioLayoutMode get layoutMode => _layoutMode;
 
   ActiveMediaTab _activeMediaTab = ActiveMediaTab.video;
@@ -64,48 +64,45 @@ class StudioController extends ChangeNotifier {
     StudySession(
       id: 's-1',
       courseId: 'c-1',
-      title: 'Hafta 4: İkili Arama Ağaçları (BST) ve AVL Dengesi',
-      videoTitle: 'BST & AVL Trees Lecture',
+      title: 'Hafta 4: İkili Arama Ağaçları (BST)',
+      videoTitle: 'Ders Videosu',
       videoUrl: 'https://www.youtube.com/watch?v=pYT9F8_LFTM',
       videoDurationSec: 2540,
-      lastVideoTime: 765,
-      pdfTitle: 'Ders_Slayti_Hafta4.pdf',
-      totalPdfPages: 14,
-      lastPdfPage: 4,
-      updatedAt: 'Bugün, 14:20',
+      lastVideoTime: 862, // 14:22
+      pdfTitle: 'Introduction to Data Structures.pdf',
+      totalPdfPages: 24,
+      lastPdfPage: 14,
+      updatedAt: 'Bugün, 14:22',
       blocks: [
         NoteBlock(
           id: 'b-1',
-          type: NoteBlockType.heading,
-          text: 'İkili Arama Ağaçları (BST) Temelleri',
+          type: NoteBlockType.note,
+          timestampSec: 862,
+          text:
+              'İkili Arama Ağaçları (BST), her düğümün en fazla iki çocuğa sahip olduğu ve sol alt ağacın kökten küçük, sağ alt ağacın ise büyük değerler tuttuğu temel veri yapısıdır.',
         ),
         NoteBlock(
           id: 'b-2',
-          type: NoteBlockType.note,
-          timestampSec: 142,
+          type: NoteBlockType.snippet,
+          snippetKind: 'pdf',
+          pdfPage: 14,
+          snippetTitle: 'BST Ağaç Diyagramı',
           text:
-              'Sol alt ağaçtaki tüm düğümler kök değerinden küçük, sağ alt ağaçtaki tüm düğümler ise kök değerinden büyüktür.',
+              'Videodan veya PDF slaytından doğrudan kırpılan ağaç yapısı diyagramı — eklenen görsel not ile senkronize.',
         ),
         NoteBlock(
           id: 'b-3',
           type: NoteBlockType.note,
-          pdfPage: 4,
+          timestampSec: 862,
           text:
-              'Ortalama durumda arama ve ekleme karmaşıklığı O(log n) iken, dengesiz ağaçta en kötü durum O(n) olur.',
+              '• Ortalama arama ve ekleme karmaşıklığı O(log n) seviyesindedir.\n• Dengesiz ağaçlarda en kötü durum O(n) olur.\n• AVL rotasyonları denge faktörünü {-1, 0, +1} aralığında tutar.',
         ),
         NoteBlock(
           id: 'b-4',
-          type: NoteBlockType.note,
-          timestampSec: 765,
+          type: NoteBlockType.summary,
+          pdfPage: 14,
           text:
-              'AVL ağaçlarında her düğüm için denge faktörü {-1, 0, +1} aralığında tutulur ve rotasyonlarla korunur.',
-        ),
-        NoteBlock(
-          id: 'b-5',
-          type: NoteBlockType.qa,
-          question: 'AVL ağacında denge faktörü bozulduğunda ne yapılır?',
-          answer:
-              'Tekli (LL, RR) veya çiftli (LR, RL) ağaç rotasyonları uygulanarak O(log n) yükseklik korunur.',
+              'Sınavlar için kritik vurgu: Dengesiz BST oluşumunu önlemek için ekleme sonrası denge faktörü mutlaka kontrol edilmelidir.',
         ),
       ],
     ),
@@ -187,7 +184,7 @@ class StudioController extends ChangeNotifier {
     _currentVideoTime = target.lastVideoTime;
     _currentPdfPage = target.lastPdfPage;
     _activeMediaTab = ActiveMediaTab.video;
-    _layoutMode = StudioLayoutMode.videoNote;
+    _layoutMode = StudioLayoutMode.triple;
     pauseVideo();
     notifyListeners();
   }
