@@ -19,6 +19,7 @@ class StudioScreen extends StatefulWidget {
 }
 
 class _StudioScreenState extends State<StudioScreen> {
+  final GlobalKey _canvasAreaKey = GlobalKey();
   final TextEditingController _ssNoteCtrl = TextEditingController();
   final PdfExtractController _pdfExtractCtrl = PdfExtractController();
 
@@ -515,20 +516,21 @@ class _StudioScreenState extends State<StudioScreen> {
     bool isDark,
     Color borderColor,
   ) {
-    final canvasArea = _buildCanvasWithRightPenBar(c, sess, isDark, borderColor);
-
-    if (!_notesVisible) {
-      return canvasArea;
-    }
+    final canvasArea = KeyedSubtree(
+      key: _canvasAreaKey,
+      child: _buildCanvasWithRightPenBar(c, sess, isDark, borderColor),
+    );
 
     final useVerticalSplit = !isWide || _notesAtBottom;
 
-    if (useVerticalSplit) {
-      return Column(
-        children: [
-          Expanded(flex: 6, child: canvasArea),
+    return Flex(
+      direction: useVerticalSplit ? Axis.vertical : Axis.horizontal,
+      children: [
+        Expanded(flex: 6, child: canvasArea),
+        if (_notesVisible) ...[
           Container(
-            height: 2,
+            width: useVerticalSplit ? double.infinity : 1,
+            height: useVerticalSplit ? 2 : double.infinity,
             color: borderColor,
           ),
           Expanded(
@@ -536,17 +538,6 @@ class _StudioScreenState extends State<StudioScreen> {
             child: _buildNotesStream(c, sess, isDark, borderColor),
           ),
         ],
-      );
-    }
-
-    return Row(
-      children: [
-        Expanded(flex: 6, child: canvasArea),
-        Container(width: 1, color: borderColor),
-        Expanded(
-          flex: 4,
-          child: _buildNotesStream(c, sess, isDark, borderColor),
-        ),
       ],
     );
   }
@@ -835,29 +826,35 @@ class _StudioScreenState extends State<StudioScreen> {
   }) {
     final bg = isDark ? const Color(0xFF111422) : Colors.white;
     return Container(
-      width: 54,
+      width: 50,
       decoration: BoxDecoration(
         color: bg,
         border: Border(left: BorderSide(color: borderColor)),
       ),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 6),
         child: Column(
           children: [
             IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minHeight: 32, minWidth: 36),
               tooltip: 'Metin Seç / PDF Gezin',
               icon: Icon(
                 Icons.near_me_outlined,
-                size: 20,
+                size: 18,
                 color: !_drawMode ? const Color(0xFF10B981) : Colors.grey,
               ),
               onPressed: () => setState(() => _drawMode = false),
             ),
             IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minHeight: 32, minWidth: 36),
               tooltip: 'Kalem (Çiz)',
               icon: Icon(
                 Icons.edit,
-                size: 20,
+                size: 18,
                 color: (_drawMode && !_isHighlighter)
                     ? const Color(0xFF6366F1)
                     : Colors.grey,
@@ -868,10 +865,13 @@ class _StudioScreenState extends State<StudioScreen> {
               }),
             ),
             IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minHeight: 32, minWidth: 36),
               tooltip: 'Vurgulayıcı (Paragrafı Nota Aktar)',
               icon: Icon(
                 Icons.border_color,
-                size: 20,
+                size: 18,
                 color: (_drawMode && _isHighlighter)
                     ? const Color(0xFFF59E0B)
                     : Colors.grey,
@@ -881,7 +881,7 @@ class _StudioScreenState extends State<StudioScreen> {
                 _isHighlighter = true;
               }),
             ),
-            const Divider(indent: 10, endIndent: 10),
+            const Divider(height: 8, indent: 8, endIndent: 8),
             for (final col in const [
               Color(0xFFEF4444),
               Color(0xFF3B82F6),
@@ -896,9 +896,9 @@ class _StudioScreenState extends State<StudioScreen> {
                   _drawMode = true;
                 }),
                 child: Container(
-                  margin: const EdgeInsets.symmetric(vertical: 4),
-                  width: 20,
-                  height: 20,
+                  margin: const EdgeInsets.symmetric(vertical: 2.5),
+                  width: 17,
+                  height: 17,
                   decoration: BoxDecoration(
                     color: col,
                     shape: BoxShape.circle,
@@ -909,11 +909,11 @@ class _StudioScreenState extends State<StudioScreen> {
                   ),
                 ),
               ),
-            const Divider(indent: 10, endIndent: 10),
+            const Divider(height: 8, indent: 8, endIndent: 8),
             Text('${_penSize.toStringAsFixed(0)}px',
-                style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                style: const TextStyle(fontSize: 9.5, color: Colors.grey)),
             SizedBox(
-              height: 90,
+              height: 62,
               child: RotatedBox(
                 quarterTurns: 3,
                 child: Slider(
@@ -925,27 +925,36 @@ class _StudioScreenState extends State<StudioScreen> {
                 ),
               ),
             ),
-            const Divider(indent: 10, endIndent: 10),
+            const Divider(height: 8, indent: 8, endIndent: 8),
             IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minHeight: 30, minWidth: 36),
               tooltip: 'Geri Al',
-              icon: const Icon(Icons.undo, size: 19),
+              icon: const Icon(Icons.undo, size: 17),
               onPressed: strokes.isEmpty ? null : onUndo,
             ),
             IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minHeight: 30, minWidth: 36),
               tooltip: 'Temizle',
-              icon: const Icon(Icons.delete_outline, size: 19),
+              icon: const Icon(Icons.delete_outline, size: 17),
               onPressed: strokes.isEmpty ? null : onClear,
             ),
             IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minHeight: 30, minWidth: 36),
               tooltip: 'El Yazısını Metne Çevir',
               icon: _converting
                   ? const SizedBox(
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.text_fields,
-                      size: 19, color: Color(0xFF6366F1)),
+                      size: 17, color: Color(0xFF6366F1)),
               onPressed:
                   _converting ? null : () => _convertFreehandToText(c),
             ),

@@ -227,6 +227,7 @@ String _buildPdfJsHtml(String base64Pdf) {
     <span style="color:#94a3b8;font-size:11px;">Cümle seçip notlara ekleyin veya sağdan kalemle üstünü çizin</span>
     <div>
       <button class="btn" id="zoom-out">-</button>
+      <button class="btn" id="zoom-fit">Sığdır</button>
       <button class="btn" id="zoom-in">+</button>
     </div>
   </div>
@@ -248,7 +249,8 @@ String _buildPdfJsHtml(String base64Pdf) {
 
     let pdfDoc = null;
     let currentPage = 1;
-    let scale = 1.25;
+    let scale = 1.0;
+    let hasAutoFit = false;
     let currentViewport = null;
 
     const canvas = document.getElementById('pdf-canvas');
@@ -264,6 +266,12 @@ String _buildPdfJsHtml(String base64Pdf) {
       pageInfo.textContent = currentPage + ' / ' + pdfDoc.numPages;
 
       const page = await pdfDoc.getPage(currentPage);
+      if (!hasAutoFit) {
+        hasAutoFit = true;
+        const baseVp = page.getViewport({ scale: 1.0 });
+        const wrapW = Math.max(300, document.getElementById('viewer-wrap').clientWidth - 40);
+        scale = Math.max(0.7, Math.min(1.25, wrapW / baseVp.width));
+      }
       const viewport = page.getViewport({ scale });
       currentViewport = viewport;
 
@@ -291,8 +299,9 @@ String _buildPdfJsHtml(String base64Pdf) {
 
     document.getElementById('prev-btn').onclick = () => renderPage(currentPage - 1);
     document.getElementById('next-btn').onclick = () => renderPage(currentPage + 1);
-    document.getElementById('zoom-in').onclick = () => { scale = Math.min(2.4, scale + 0.2); renderPage(currentPage); };
-    document.getElementById('zoom-out').onclick = () => { scale = Math.max(0.6, scale - 0.2); renderPage(currentPage); };
+    document.getElementById('zoom-in').onclick = () => { scale = Math.min(2.4, scale + 0.15); renderPage(currentPage); };
+    document.getElementById('zoom-out').onclick = () => { scale = Math.max(0.5, scale - 0.15); renderPage(currentPage); };
+    document.getElementById('zoom-fit').onclick = () => { hasAutoFit = false; renderPage(currentPage); };
 
     let pendingSelection = '';
     document.addEventListener('mouseup', () => {
@@ -327,11 +336,11 @@ String _buildPdfJsHtml(String base64Pdf) {
       try {
         const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
         if (msg && msg.type === 'syncnote-extract-rect') {
-          const wrapRect = document.getElementById('viewer-wrap').getBoundingClientRect();
-          const rx1 = wrapRect.left + msg.x * wrapRect.width;
-          const ry1 = wrapRect.top + msg.y * wrapRect.height;
-          const rx2 = rx1 + msg.w * wrapRect.width;
-          const ry2 = ry1 + msg.h * wrapRect.height;
+          const bodyRect = document.body.getBoundingClientRect();
+          const rx1 = bodyRect.left + msg.x * bodyRect.width;
+          const ry1 = bodyRect.top + msg.y * bodyRect.height;
+          const rx2 = rx1 + msg.w * bodyRect.width;
+          const ry2 = ry1 + msg.h * bodyRect.height;
 
           const spans = textLayer.querySelectorAll('span');
           const hits = [];
