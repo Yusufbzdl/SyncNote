@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   ArrowLeft,
@@ -16,6 +16,7 @@ import {
 import { useStudioStore } from "@/store/useStudioStore";
 import { VideoPlayerPanel } from "./VideoPlayerPanel";
 import { SmartNoteEditor } from "./SmartNoteEditor";
+import { ExportModal } from "./ExportModal";
 
 const PdfViewerPanel = dynamic(
   () => import("./PdfViewerPanel").then((m) => m.PdfViewerPanel),
@@ -44,6 +45,7 @@ export function StudioWorkspace() {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const session = sessions.find((s) => s.id === activeSessionId);
   const course = courses.find((c) => c.id === session?.courseId);
@@ -174,9 +176,9 @@ export function StudioWorkspace() {
           </button>
           <button
             type="button"
-            disabled
-            title="Faz 3: Estetik PDF Derleme ve Önizleme Stüdyosu"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600/80 px-3 py-1.5 text-xs font-medium text-white opacity-75 cursor-not-allowed"
+            onClick={() => setExportOpen(true)}
+            title="Estetik PDF Derleme ve Önizleme Stüdyosu"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 transition shadow-sm"
           >
             <FileDown className="h-3.5 w-3.5" />
             PDF Olarak Derle
@@ -268,6 +270,8 @@ export function StudioWorkspace() {
           </>
         )}
       </div>
+
+      <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
     </div>
   );
 }

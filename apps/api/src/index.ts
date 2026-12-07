@@ -28,6 +28,17 @@ interface MemorySession {
 
 const memorySessions = new Map<string, MemorySession>();
 
+interface MemoryExport {
+  id: string;
+  sessionId: string;
+  template: string;
+  shareSlug: string;
+  fileUrl: string;
+  createdAt: string;
+}
+
+const memoryExports: MemoryExport[] = [];
+
 app.get("/health", async () => {
   return {
     status: "ok",
@@ -140,6 +151,67 @@ app.patch<{
   };
   memorySessions.set(id, next);
   return { session: next };
+});
+
+app.get("/api/exports", async () => {
+  if (prisma) {
+    const rows = await prisma.exportedPdf.findMany({
+      orderBy: { createdAt: "desc" },
+    });
+    return { exports: rows };
+  }
+  return { exports: memoryExports };
+});
+
+app.post<{
+  Body: {
+    sessionId?: string;
+    template?: string;
+    shareSlug?: string;
+    html?: string;
+  };
+}>("/api/exports", async (request, reply) => {
+  const { sessionId, template, shareSlug, html } = request.body ?? {};
+  if (!sessionId || !html) {
+    return reply.code(400).send({ error: "sessionId and html are required" });
+  }
+
+  const filename = `export-${crypto.randomUUID()}.html`;
+  await fs.writeFile(path.join(UPLOAD_DIR, filename), html, "utf-8");
+  const fileUrl = `/uploads/${filename}`;
+  const slug = shareSlug || crypto.randomUUID().slice(0, 8);
+
+  if (prisma) {
+    const existingSession = await prisma.studySession.findUnique({
+      where: { id: sessionId },
+    });
+    if (existingSession) {
+      const validTemplate =
+        template === "CORNELL_NOTES" || template === "VISUAL_CARDS"
+          ? template
+          : "ACADEMIC_MINIMAL";
+      const created = await prisma.exportedPdf.create({
+        data: {
+          sessionId,
+          template: validTemplate,
+          fileUrl,
+          shareSlug: slug,
+        },
+      });
+      return { export: created };
+    }
+  }
+
+  const record: MemoryExport = {
+    id: `exp-${Date.now()}`,
+    sessionId,
+    template: template || "ACADEMIC_MINIMAL",
+    shareSlug: slug,
+    fileUrl,
+    createdAt: new Date().toISOString(),
+  };
+  memoryExports.unshift(record);
+  return { export: record };
 });
 
 const port = Number(process.env.PORT ?? 4000);

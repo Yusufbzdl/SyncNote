@@ -13,10 +13,12 @@ import {
   Clock,
   FileText,
   Sparkles,
+  HelpCircle,
 } from "lucide-react";
 import { TimestampNode } from "./tiptap/TimestampNode";
 import { PdfSnippetNode } from "./tiptap/PdfSnippetNode";
 import { MediaSnippetNode } from "./tiptap/MediaSnippetNode";
+import { QaItemNode } from "./tiptap/QaItemNode";
 import { useStudioStore } from "@/store/useStudioStore";
 import { formatTimestamp } from "@/lib/format";
 
@@ -55,18 +57,39 @@ export function SmartNoteEditor({ sessionId, initialHtml }: SmartNoteEditorProps
       TimestampNode,
       PdfSnippetNode,
       MediaSnippetNode,
+      QaItemNode,
     ],
     content: initialHtml,
     editorProps: {
       attributes: {
         class: "prose prose-sm dark:prose-invert max-w-none focus:outline-none p-6",
       },
-      handleTextInput: (view, from) => {
-        if (!autoBadgeRef.current || isInsertingAutoRef.current) return false;
-
+      handleTextInput: (view, from, _to, text) => {
         const { state } = view;
         const $pos = state.doc.resolve(from);
         const parent = $pos.parent;
+
+        // Slash command `/soru ` -> insert QaItemNode
+        if (
+          text === " " &&
+          parent.type.name === "paragraph" &&
+          parent.textContent === "/soru"
+        ) {
+          const startOfPara = $pos.start() - 1;
+          const endOfPara = $pos.end() + 1;
+          setTimeout(() => {
+            if (!editor || editor.isDestroyed) return;
+            editor
+              .chain()
+              .focus()
+              .deleteRange({ from: Math.max(0, startOfPara), to: endOfPara })
+              .insertQaItem()
+              .run();
+          }, 0);
+          return true;
+        }
+
+        if (!autoBadgeRef.current || isInsertingAutoRef.current) return false;
 
         // Only auto-prepend on an empty paragraph right when the user starts typing
         if (parent.type.name === "paragraph" && parent.content.size === 0) {
@@ -257,6 +280,15 @@ export function SmartNoteEditor({ sessionId, initialHtml }: SmartNoteEditorProps
           >
             <FileText className="h-3.5 w-3.5" />
             S. {currentPdfPage}
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().insertQaItem().run()}
+            className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition"
+            title="Soru & Cevap çalışma kartı ekle"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            Soru Ekle
           </button>
         </div>
 

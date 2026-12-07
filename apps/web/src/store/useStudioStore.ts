@@ -25,6 +25,17 @@ export interface PdfSource {
   totalPages: number;
 }
 
+export interface ExportedPdfRecord {
+  id: string;
+  sessionId: string;
+  sessionTitle: string;
+  courseTitle: string;
+  template: "ACADEMIC_MINIMAL" | "CORNELL_NOTES" | "VISUAL_CARDS";
+  shareSlug: string;
+  createdAt: string;
+  compiledHtml: string;
+}
+
 export interface StudySession {
   id: string;
   courseId: string;
@@ -71,6 +82,7 @@ interface StudioState {
 
   courses: Course[];
   sessions: StudySession[];
+  exportedPdfs: ExportedPdfRecord[];
   activeSessionId: string | null;
   searchQuery: string;
   selectedCourseId: string | null;
@@ -114,6 +126,7 @@ interface StudioState {
     pdfTitle?: string;
   }) => string;
   updateSessionNotes: (sessionId: string, html: string) => void;
+  recordExportedPdf: (payload: Omit<ExportedPdfRecord, "id" | "createdAt">) => ExportedPdfRecord;
 
   setLayoutMode: (mode: LayoutMode) => void;
   setActiveMediaTab: (tab: ActiveMediaTab) => void;
@@ -202,6 +215,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   courses: INITIAL_COURSES,
   sessions: INITIAL_SESSIONS,
+  exportedPdfs: [],
   activeSessionId: null,
   searchQuery: "",
   selectedCourseId: null,
@@ -319,6 +333,35 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       .catch(() => {
         set({ syncStatus: "local" });
       });
+  },
+
+  recordExportedPdf: (payload) => {
+    const record: ExportedPdfRecord = {
+      ...payload,
+      id: `exp-${Date.now()}`,
+      createdAt: "Az önce",
+    };
+    set((s) => ({
+      exportedPdfs: [record, ...s.exportedPdfs],
+    }));
+
+    const apiBase =
+      process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+    if (typeof fetch !== "undefined") {
+      fetch(`${apiBase}/api/exports`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: payload.sessionId,
+          template: payload.template,
+          shareSlug: payload.shareSlug,
+          html: payload.compiledHtml,
+        }),
+      }).catch(() => {
+        // Keep local archive record when API is offline
+      });
+    }
+    return record;
   },
 
   setLayoutMode: (mode) => {
