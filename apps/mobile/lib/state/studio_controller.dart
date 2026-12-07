@@ -542,6 +542,21 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void addExtractedPdfNote(String text, int page) {
+    final sess = activeSession;
+    if (sess == null || text.trim().isEmpty) return;
+    sess.blocks.add(
+      NoteBlock(
+        id: 'b-pdf-${DateTime.now().microsecondsSinceEpoch}',
+        type: NoteBlockType.note,
+        pdfPage: page,
+        text: text.trim(),
+      ),
+    );
+    _syncSession(sess);
+    notifyListeners();
+  }
+
   /// Cleans punctuation, spacing and capitalizes sentences in a note block
   void polishBlockText(String blockId) {
     final sess = activeSession;

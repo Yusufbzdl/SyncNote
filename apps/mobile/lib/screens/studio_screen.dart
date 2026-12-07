@@ -20,25 +20,33 @@ class StudioScreen extends StatefulWidget {
 
 class _StudioScreenState extends State<StudioScreen> {
   final TextEditingController _ssNoteCtrl = TextEditingController();
+  final PdfExtractController _pdfExtractCtrl = PdfExtractController();
 
   Color _penColor = const Color(0xFFEF4444);
   double _penSize = 3.5;
   bool _isHighlighter = false;
+  bool _drawMode = true; // false = Metin Seç / Gezin, true = Kalem / Vurgula
   bool _compactOverlayMode = false;
   bool _converting = false;
-  bool _showPdfViewer = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _showPdfViewer = widget.controller.activeSession?.pdfBytes != null;
-  }
+  // Collapsible & movable Notes panel (1. Not yazma kısmı aç/kapa & alta alınabilir)
+  bool _notesVisible = true;
+  bool _notesAtBottom = false;
 
-  // Active Screenshot (SS) being annotated directly with the pen
+  // Active Screenshot (SS) being annotated
   Uint8List? _activeSsBytes;
   ui.Image? _decodedSsImage;
   final List<InkStroke> _ssStrokes = [];
   InkStroke? _activeStroke;
+
+  @override
+  void initState() {
+    super.initState();
+    // When a PDF is loaded, default to text-select/browse or keep PDF mounted
+    if (widget.controller.activeSession?.pdfBytes != null) {
+      _drawMode = false;
+    }
+  }
 
   @override
   void dispose() {
@@ -54,6 +62,7 @@ class _StudioScreenState extends State<StudioScreen> {
       _activeSsBytes = bytes;
       _decodedSsImage = frame.image;
       _ssStrokes.clear();
+      _drawMode = true;
     });
   }
 
@@ -64,7 +73,7 @@ class _StudioScreenState extends State<StudioScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-              'Ekran yakalama iptal edildi veya tarayıcı izin vermedi. "SS Yükle" ile de görsel seçebilirsiniz.'),
+              'Ekran yakalama iptal edildi veya izin verilmedi. "SS Yükle" ile de görsel seçebilirsiniz.'),
         ),
       );
       return;
@@ -94,7 +103,7 @@ class _StudioScreenState extends State<StudioScreen> {
       setState(() {
         _activeSsBytes = null;
         _decodedSsImage = null;
-        _showPdfViewer = true;
+        _drawMode = false; // Ready for scrolling/selecting text right away
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('PDF açıldı: ${res.files.first.name}')),
@@ -102,7 +111,6 @@ class _StudioScreenState extends State<StudioScreen> {
     }
   }
 
-  /// Composites the captured screenshot + all pen strokes drawn on top of it into one crisp PNG
   Future<Uint8List?> _compositeSsWithStrokes(Size canvasSize) async {
     final bgImg = _decodedSsImage;
     if (bgImg == null) return _activeSsBytes;
@@ -114,7 +122,6 @@ class _StudioScreenState extends State<StudioScreen> {
 
     canvas.drawImage(bgImg, Offset.zero, Paint());
 
-    // Map canvas widget coordinates to the fitted image rectangle
     final fitted = applyBoxFit(
       BoxFit.contain,
       Size(outW, outH),
@@ -333,6 +340,30 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
+  void _extractHighlightedParagraphIfNeeded(
+      InkStroke stroke, Size canvasSize) {
+    if (!_isHighlighter || stroke.points.length < 2) return;
+    double minX = double.infinity, minY = double.infinity;
+    double maxX = double.negativeInfinity, maxY = double.negativeInfinity;
+    for (final p in stroke.points) {
+      if (p.dx < minX) minX = p.dx;
+      if (p.dy < minY) minY = p.dy;
+      if (p.dx > maxX) maxX = p.dx;
+      if (p.dy > maxY) maxY = p.dy;
+    }
+    if (!minX.isFinite || canvasSize.width <= 0 || canvasSize.height <= 0) {
+      return;
+    }
+    // Expand vertically slightly to catch the full line under the highlighter stroke
+    final rect = Rect.fromLTRB(
+      (minX / canvasSize.width).clamp(0.0, 1.0),
+      ((minY - 8) / canvasSize.height).clamp(0.0, 1.0),
+      (maxX / canvasSize.width).clamp(0.0, 1.0),
+      ((maxY + 8) / canvasSize.height).clamp(0.0, 1.0),
+    );
+    _pdfExtractCtrl.extractTextInRect(rect);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -354,7 +385,7 @@ class _StudioScreenState extends State<StudioScreen> {
             // Single Clean Top Bar
             Container(
               height: 54,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 color: barColor,
                 border: Border(bottom: BorderSide(color: borderColor)),
@@ -373,35 +404,66 @@ class _StudioScreenState extends State<StudioScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontWeight: FontWeight.w600,
-                        fontSize: 14.5,
+                        fontSize: 14,
                       ),
                     ),
                   ),
-                  // Primary Action: Take Screenshot from another Video/App
                   FilledButton.icon(
                     onPressed: _captureOtherWindowSs,
-                    icon: const Icon(Icons.screenshot_monitor, size: 16),
-                    label: Text(isWide ? 'SS Al (Video/Ekran)' : 'SS Al'),
+                    icon: const Icon(Icons.screenshot_monitor, size: 15),
+                    label: Text(isWide ? 'SS Al' : 'SS'),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF2563EB),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 9),
+                          horizontal: 10, vertical: 8),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   OutlinedButton.icon(
                     onPressed: _pickScreenshotFile,
-                    icon: const Icon(Icons.image_outlined, size: 16),
+                    icon: const Icon(Icons.image_outlined, size: 15),
                     label: Text(isWide ? 'SS Yükle' : 'Görsel'),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   OutlinedButton.icon(
                     onPressed: () => _pickPdfFile(c),
-                    icon: const Icon(Icons.upload_file, size: 16),
+                    icon: const Icon(Icons.upload_file, size: 15),
                     label: Text(isWide ? 'PDF Yükle' : 'PDF'),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
+                  // Notes Open/Close Toggle (1. Aç/Kapa)
+                  FilterChip(
+                    avatar: Icon(
+                      _notesVisible
+                          ? Icons.visibility
+                          : Icons.visibility_off_outlined,
+                      size: 15,
+                    ),
+                    label: Text(
+                      _notesVisible ? 'Notlar Açık' : 'Notlar Gizli',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    selected: _notesVisible,
+                    onSelected: (v) => setState(() => _notesVisible = v),
+                  ),
+                  if (_notesVisible && isWide) ...[
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: _notesAtBottom
+                          ? 'Notları Sağa Al'
+                          : 'Notları Alta Al',
+                      icon: Icon(
+                        _notesAtBottom
+                            ? Icons.view_sidebar_outlined
+                            : Icons.vertical_align_bottom,
+                        size: 19,
+                      ),
+                      onPressed: () =>
+                          setState(() => _notesAtBottom = !_notesAtBottom),
+                    ),
+                  ],
+                  const SizedBox(width: 4),
                   OutlinedButton.icon(
                     onPressed: () => setState(
                         () => _compactOverlayMode = !_compactOverlayMode),
@@ -409,24 +471,24 @@ class _StudioScreenState extends State<StudioScreen> {
                       _compactOverlayMode
                           ? Icons.open_in_full
                           : Icons.picture_in_picture_alt,
-                      size: 16,
+                      size: 15,
                     ),
                     label: Text(
                       _compactOverlayMode
-                          ? 'Stüdyoya Dön'
+                          ? 'Stüdyo'
                           : (isWide ? 'Yüzen Çubuk' : 'Yüzen'),
                     ),
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 5),
                   FilledButton.icon(
                     onPressed: () => _exportCompiledPdf(c, sess),
-                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
                     label: Text(isWide ? 'PDF Olarak Derle' : 'Derle'),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF7C3AED),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 9),
+                          horizontal: 12, vertical: 8),
                     ),
                   ),
                 ],
@@ -437,7 +499,7 @@ class _StudioScreenState extends State<StudioScreen> {
             Expanded(
               child: _compactOverlayMode
                   ? _buildCompactFloatingMode(c, sess, isDark, borderColor)
-                  : _buildFullStudioBody(
+                  : _buildMainWorkspace(
                       c, sess, isWide, isDark, borderColor),
             ),
           ],
@@ -446,7 +508,454 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
-  /// Floating Overlay Bar + "Hızlı Not" ("Kaydet ve Devam Et") flow matching the video-companion design
+  Widget _buildMainWorkspace(
+    StudioController c,
+    StudySession sess,
+    bool isWide,
+    bool isDark,
+    Color borderColor,
+  ) {
+    final canvasArea = _buildCanvasWithRightPenBar(c, sess, isDark, borderColor);
+
+    if (!_notesVisible) {
+      return canvasArea;
+    }
+
+    final useVerticalSplit = !isWide || _notesAtBottom;
+
+    if (useVerticalSplit) {
+      return Column(
+        children: [
+          Expanded(flex: 6, child: canvasArea),
+          Container(
+            height: 2,
+            color: borderColor,
+          ),
+          Expanded(
+            flex: 4,
+            child: _buildNotesStream(c, sess, isDark, borderColor),
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(flex: 6, child: canvasArea),
+        Container(width: 1, color: borderColor),
+        Expanded(
+          flex: 4,
+          child: _buildNotesStream(c, sess, isDark, borderColor),
+        ),
+      ],
+    );
+  }
+
+  /// Keeps PDF mounted at all times so switching to Pen/Highlighter NEVER resets the PDF!
+  /// Places the Pen Settings vertically on the right side (sağda üstten aşağıya).
+  Widget _buildCanvasWithRightPenBar(
+    StudioController c,
+    StudySession sess,
+    bool isDark,
+    Color borderColor,
+  ) {
+    final strokes = _activeSsBytes != null
+        ? _ssStrokes
+        : (sess.pageAnnotations[c.currentPdfPage] ?? []);
+
+    return Row(
+      children: [
+        // Main PDF / SS / Pen Area
+        Expanded(
+          child: Column(
+            children: [
+              if (sess.pdfBytes != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF131624) : Colors.white,
+                    border: Border(bottom: BorderSide(color: borderColor)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.picture_as_pdf,
+                          size: 16, color: Color(0xFF7C3AED)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${sess.pdfTitle} (${(sess.pdfBytes!.lengthInBytes / 1024).round()} KB)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(
+                        _drawMode
+                            ? (_isHighlighter
+                                ? 'Vurgulama Modu (Üstünü çizdiğiniz metin nota eklenir)'
+                                : 'Kalem Modu (PDF sabit kalır)')
+                            : 'Metin Seçme Modu',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: _drawMode
+                              ? const Color(0xFF6366F1)
+                              : const Color(0xFF10B981),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () => _pickPdfFile(c),
+                        child: const Text('Değiştir',
+                            style: TextStyle(fontSize: 11.5)),
+                      ),
+                    ],
+                  ),
+                ),
+
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (ctx, box) {
+                    final canvasSize = Size(box.maxWidth, box.maxHeight);
+                    return Column(
+                      children: [
+                        Expanded(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              // 1. Persistent PDF layer (kept mounted so it never restarts!)
+                              if (sess.pdfBytes != null &&
+                                  _activeSsBytes == null)
+                                buildEmbeddedPdfView(
+                                  pdfBytes: sess.pdfBytes!,
+                                  fileName: sess.pdfTitle ?? 'Ders.pdf',
+                                  extractController: _pdfExtractCtrl,
+                                  onTextExtracted: (txt, page) {
+                                    c.addExtractedPdfNote(txt, page);
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                            'PDF S.$page metni notlara eklendi.'),
+                                        duration: const Duration(seconds: 2),
+                                      ),
+                                    );
+                                  },
+                                )
+                              else if (_activeSsBytes != null)
+                                Container(
+                                  color: Colors.black,
+                                  child: Image.memory(
+                                    _activeSsBytes!,
+                                    fit: BoxFit.contain,
+                                  ),
+                                )
+                              else
+                                Container(
+                                  margin: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? const Color(0xFF131624)
+                                        : Colors.white,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: borderColor),
+                                  ),
+                                  child: strokes.isEmpty
+                                      ? Center(
+                                          child: IgnorePointer(
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(24),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.screenshot_monitor,
+                                                    size: 38,
+                                                    color: Colors.grey
+                                                        .withValues(alpha: 0.45),
+                                                  ),
+                                                  const SizedBox(height: 10),
+                                                  const Text(
+                                                    'Üstten PDF yükleyin, SS alın veya sağdaki kalemle doğrudan buraya yazın.',
+                                                    textAlign: TextAlign.center,
+                                                    style: TextStyle(
+                                                        color: Colors.grey,
+                                                        fontSize: 12.5),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+
+                              // 2. Transparent Pen/Highlighter Overlay (always visible; interactive only when _drawMode is true)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  ignoring: !_drawMode,
+                                  child: Listener(
+                                    behavior: HitTestBehavior.opaque,
+                                    onPointerDown: (e) {
+                                      final newStroke = InkStroke(
+                                        points: [e.localPosition],
+                                        color: _penColor,
+                                        strokeWidth: _isHighlighter
+                                            ? _penSize * 3.5
+                                            : _penSize,
+                                        isHighlighter: _isHighlighter,
+                                      );
+                                      setState(() {
+                                        _activeStroke = newStroke;
+                                        if (_activeSsBytes != null) {
+                                          _ssStrokes.add(newStroke);
+                                        } else {
+                                          c.addInkStroke(newStroke);
+                                        }
+                                      });
+                                    },
+                                    onPointerMove: (e) {
+                                      if (_activeStroke == null) return;
+                                      setState(() {
+                                        _activeStroke!.points
+                                            .add(e.localPosition);
+                                      });
+                                    },
+                                    onPointerUp: (_) {
+                                      final finished = _activeStroke;
+                                      _activeStroke = null;
+                                      if (finished != null &&
+                                          sess.pdfBytes != null &&
+                                          _activeSsBytes == null) {
+                                        _extractHighlightedParagraphIfNeeded(
+                                            finished, canvasSize);
+                                      }
+                                    },
+                                    child: CustomPaint(
+                                      painter: _InkPainter(strokes: strokes),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // SS Save Bar when annotating a captured SS
+                        if (_activeSsBytes != null)
+                          Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _ssNoteCtrl,
+                                    decoration: InputDecoration(
+                                      hintText:
+                                          'Bu SS için not ekleyin (isteğe bağlı)...',
+                                      isDense: true,
+                                      filled: true,
+                                      fillColor: isDark
+                                          ? const Color(0xFF131624)
+                                          : Colors.white,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    _activeSsBytes = null;
+                                    _decodedSsImage = null;
+                                    _ssStrokes.clear();
+                                  }),
+                                  child: const Text('Vazgeç'),
+                                ),
+                                const SizedBox(width: 4),
+                                FilledButton.icon(
+                                  onPressed: () =>
+                                      _saveAnnotatedSs(c, canvasSize),
+                                  icon: const Icon(Icons.check, size: 16),
+                                  label: const Text('Kaydet ve Devam Et'),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF14B8A6),
+                                    foregroundColor: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // 2. Right-Side Vertical Pen Settings Bar (Sağda üstten aşağıya)
+        _buildVerticalPenBar(
+          c: c,
+          strokes: strokes,
+          isDark: isDark,
+          borderColor: borderColor,
+          onUndo: () {
+            if (_activeSsBytes != null) {
+              setState(() {
+                if (_ssStrokes.isNotEmpty) _ssStrokes.removeLast();
+              });
+            } else {
+              c.undoInkStroke();
+            }
+          },
+          onClear: () {
+            if (_activeSsBytes != null) {
+              setState(() => _ssStrokes.clear());
+            } else {
+              c.clearPageInk();
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVerticalPenBar({
+    required StudioController c,
+    required List<InkStroke> strokes,
+    required bool isDark,
+    required Color borderColor,
+    required VoidCallback onUndo,
+    required VoidCallback onClear,
+  }) {
+    final bg = isDark ? const Color(0xFF111422) : Colors.white;
+    return Container(
+      width: 54,
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(left: BorderSide(color: borderColor)),
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          children: [
+            IconButton(
+              tooltip: 'Metin Seç / PDF Gezin',
+              icon: Icon(
+                Icons.near_me_outlined,
+                size: 20,
+                color: !_drawMode ? const Color(0xFF10B981) : Colors.grey,
+              ),
+              onPressed: () => setState(() => _drawMode = false),
+            ),
+            IconButton(
+              tooltip: 'Kalem (Çiz)',
+              icon: Icon(
+                Icons.edit,
+                size: 20,
+                color: (_drawMode && !_isHighlighter)
+                    ? const Color(0xFF6366F1)
+                    : Colors.grey,
+              ),
+              onPressed: () => setState(() {
+                _drawMode = true;
+                _isHighlighter = false;
+              }),
+            ),
+            IconButton(
+              tooltip: 'Vurgulayıcı (Paragrafı Nota Aktar)',
+              icon: Icon(
+                Icons.border_color,
+                size: 20,
+                color: (_drawMode && _isHighlighter)
+                    ? const Color(0xFFF59E0B)
+                    : Colors.grey,
+              ),
+              onPressed: () => setState(() {
+                _drawMode = true;
+                _isHighlighter = true;
+              }),
+            ),
+            const Divider(indent: 10, endIndent: 10),
+            for (final col in const [
+              Color(0xFFEF4444),
+              Color(0xFF3B82F6),
+              Color(0xFF10B981),
+              Color(0xFFF59E0B),
+              Color(0xFFF8FAFC),
+              Color(0xFF0F172A),
+            ])
+              GestureDetector(
+                onTap: () => setState(() {
+                  _penColor = col;
+                  _drawMode = true;
+                }),
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 4),
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: col,
+                    shape: BoxShape.circle,
+                    border: _penColor == col
+                        ? Border.all(
+                            color: const Color(0xFF6366F1), width: 2.5)
+                        : Border.all(color: Colors.grey.withValues(alpha: 0.4)),
+                  ),
+                ),
+              ),
+            const Divider(indent: 10, endIndent: 10),
+            Text('${_penSize.toStringAsFixed(0)}px',
+                style: const TextStyle(fontSize: 10, color: Colors.grey)),
+            SizedBox(
+              height: 90,
+              child: RotatedBox(
+                quarterTurns: 3,
+                child: Slider(
+                  value: _penSize,
+                  min: 1.5,
+                  max: 14.0,
+                  divisions: 5,
+                  onChanged: (v) => setState(() => _penSize = v),
+                ),
+              ),
+            ),
+            const Divider(indent: 10, endIndent: 10),
+            IconButton(
+              tooltip: 'Geri Al',
+              icon: const Icon(Icons.undo, size: 19),
+              onPressed: strokes.isEmpty ? null : onUndo,
+            ),
+            IconButton(
+              tooltip: 'Temizle',
+              icon: const Icon(Icons.delete_outline, size: 19),
+              onPressed: strokes.isEmpty ? null : onClear,
+            ),
+            IconButton(
+              tooltip: 'El Yazısını Metne Çevir',
+              icon: _converting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.text_fields,
+                      size: 19, color: Color(0xFF6366F1)),
+              onPressed:
+                  _converting ? null : () => _convertFreehandToText(c),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Floating Overlay Bar + "Hızlı Not" ("Kaydet ve Devam Et") flow
   Widget _buildCompactFloatingMode(
     StudioController c,
     StudySession sess,
@@ -455,22 +964,15 @@ class _StudioScreenState extends State<StudioScreen> {
   ) {
     return Stack(
       children: [
-        // Background hint / active Hızlı Not card
         if (_activeSsBytes != null)
           Center(
             child: Container(
               margin: const EdgeInsets.fromLTRB(16, 16, 86, 16),
-              constraints: const BoxConstraints(maxWidth: 460),
+              constraints: const BoxConstraints(maxWidth: 500),
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF131624) : Colors.white,
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: const Color(0xFF2DD4BF), width: 1.5),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.25),
-                    blurRadius: 24,
-                  ),
-                ],
               ),
               clipBehavior: Clip.antiAlias,
               child: Column(
@@ -496,20 +998,12 @@ class _StudioScreenState extends State<StudioScreen> {
                           style: TextStyle(
                               fontSize: 15, fontWeight: FontWeight.w700),
                         ),
-                        const Spacer(),
-                        Text(
-                          formatTimestamp(c.currentVideoTime),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF2DD4BF),
-                            fontFamily: 'monospace',
-                          ),
-                        ),
                       ],
                     ),
                   ),
                   Expanded(
-                    child: _buildScreenshotAnnotator(c, isDark, borderColor),
+                    child: _buildCanvasWithRightPenBar(
+                        c, sess, isDark, borderColor),
                   ),
                 ],
               ),
@@ -538,7 +1032,7 @@ class _StudioScreenState extends State<StudioScreen> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Sağdaki Yüzen Çubuk’tan istediğiniz an ekran görüntüsü (SS) alıp üzerine kalemle not yazabilirsiniz. Kaydettiğiniz her not otomatik olarak SyncNote Studio’ya aktarılır.',
+                    'Sağdaki Yüzen Çubuk’tan istediğiniz an ekran görüntüsü (SS) alıp üzerine kalemle not yazabilirsiniz.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12.5, color: Colors.grey),
                   ),
@@ -556,7 +1050,6 @@ class _StudioScreenState extends State<StudioScreen> {
             ),
           ),
 
-        // Right-edge Floating Overlay Bar ("Yüzen Çubuk")
         Positioned(
           right: 16,
           top: 0,
@@ -568,12 +1061,6 @@ class _StudioScreenState extends State<StudioScreen> {
                 color: const Color(0xFF111422),
                 borderRadius: BorderRadius.circular(99),
                 border: Border.all(color: const Color(0xFF2A314A)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    blurRadius: 18,
-                  ),
-                ],
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -606,438 +1093,6 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
-  Widget _buildFullStudioBody(
-    StudioController c,
-    StudySession sess,
-    bool isWide,
-    bool isDark,
-    Color borderColor,
-  ) {
-    if (!isWide) {
-      return Column(
-        children: [
-          if (sess.pdfBytes != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Row(
-                children: [
-                  ChoiceChip(
-                    label: const Text('PDF Görüntüle',
-                        style: TextStyle(fontSize: 11.5)),
-                    selected: _showPdfViewer && _activeSsBytes == null,
-                    onSelected: (_) => setState(() {
-                      _activeSsBytes = null;
-                      _showPdfViewer = true;
-                    }),
-                  ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: const Text('Kalem / SS Tuvali',
-                        style: TextStyle(fontSize: 11.5)),
-                    selected: !_showPdfViewer || _activeSsBytes != null,
-                    onSelected: (_) => setState(() => _showPdfViewer = false),
-                  ),
-                ],
-              ),
-            ),
-          Expanded(
-            flex: 5,
-            child: _activeSsBytes != null
-                ? _buildScreenshotAnnotator(c, isDark, borderColor)
-                : (_showPdfViewer && sess.pdfBytes != null
-                    ? buildEmbeddedPdfView(
-                        pdfBytes: sess.pdfBytes!,
-                        fileName: sess.pdfTitle ?? 'Ders.pdf',
-                      )
-                    : _buildPenCanvasArea(c, sess, isDark, borderColor)),
-          ),
-          Expanded(
-            flex: 5,
-            child: _buildNotesStream(c, sess, isDark, borderColor),
-          ),
-        ],
-      );
-    }
-
-    return Row(
-      children: [
-        // Left: Active Screenshot Annotator OR Freehand Pen + Uploaded PDF Info
-        Expanded(
-          flex: 5,
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border(right: BorderSide(color: borderColor)),
-            ),
-            child: Column(
-              children: [
-                if (sess.pdfBytes != null || (sess.pdfTitle ?? '').isNotEmpty)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF131624) : Colors.white,
-                      border: Border(bottom: BorderSide(color: borderColor)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.picture_as_pdf,
-                            size: 16, color: Color(0xFF7C3AED)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            sess.pdfBytes != null
-                                ? '${sess.pdfTitle} (${(sess.pdfBytes!.lengthInBytes / 1024).round()} KB)'
-                                : '${sess.pdfTitle}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        if (sess.pdfBytes != null)
-                          TextButton(
-                            onPressed: () => setState(() {
-                              _activeSsBytes = null;
-                              _showPdfViewer = !_showPdfViewer;
-                            }),
-                            child: Text(
-                              _showPdfViewer ? 'Kalem Tuvali' : 'PDF\'i Aç',
-                              style: const TextStyle(fontSize: 11.5),
-                            ),
-                          ),
-                        TextButton(
-                          onPressed: () => _pickPdfFile(c),
-                          child: const Text('Değiştir',
-                              style: TextStyle(fontSize: 11.5)),
-                        ),
-                      ],
-                    ),
-                  ),
-                Expanded(
-                  child: _activeSsBytes != null
-                      ? _buildScreenshotAnnotator(c, isDark, borderColor)
-                      : (_showPdfViewer && sess.pdfBytes != null
-                          ? buildEmbeddedPdfView(
-                              pdfBytes: sess.pdfBytes!,
-                              fileName: sess.pdfTitle ?? 'Ders.pdf',
-                            )
-                          : _buildPenCanvasArea(c, sess, isDark, borderColor)),
-                ),
-              ],
-            ),
-          ),
-        ),
-        // Right: Compiled Note Stream (All Annotated SS + Text Notes)
-        Expanded(
-          flex: 5,
-          child: _buildNotesStream(c, sess, isDark, borderColor),
-        ),
-      ],
-    );
-  }
-
-  /// Annotate directly ON TOP of captured/uploaded Screenshot (SS)
-  Widget _buildScreenshotAnnotator(
-    StudioController c,
-    bool isDark,
-    Color borderColor,
-  ) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return Column(
-          children: [
-            _buildPenToolbar(
-              strokes: _ssStrokes,
-              onUndo: () => setState(() {
-                if (_ssStrokes.isNotEmpty) _ssStrokes.removeLast();
-              }),
-              onClear: () => setState(() => _ssStrokes.clear()),
-              isDark: isDark,
-              borderColor: borderColor,
-            ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (ctx, canvasBox) {
-                  final canvasSize =
-                      Size(canvasBox.maxWidth, canvasBox.maxHeight);
-                  return Column(
-                    children: [
-                      Expanded(
-                        child: Listener(
-                          onPointerDown: (e) {
-                            setState(() {
-                              _activeStroke = InkStroke(
-                                points: [e.localPosition],
-                                color: _penColor,
-                                strokeWidth:
-                                    _isHighlighter ? _penSize * 3.5 : _penSize,
-                                isHighlighter: _isHighlighter,
-                              );
-                              _ssStrokes.add(_activeStroke!);
-                            });
-                          },
-                          onPointerMove: (e) {
-                            if (_activeStroke == null) return;
-                            setState(() {
-                              _activeStroke!.points.add(e.localPosition);
-                            });
-                          },
-                          onPointerUp: (_) => _activeStroke = null,
-                          child: Container(
-                            margin: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Colors.black,
-                              borderRadius: BorderRadius.circular(10),
-                              border:
-                                  Border.all(color: const Color(0xFF4F46E5)),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Image.memory(
-                                  _activeSsBytes!,
-                                  fit: BoxFit.contain,
-                                ),
-                                CustomPaint(
-                                  painter: _InkPainter(strokes: _ssStrokes),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _ssNoteCtrl,
-                                decoration: InputDecoration(
-                                  hintText: 'Bu SS için not ekleyin (isteğe bağlı)...',
-                                  isDense: true,
-                                  filled: true,
-                                  fillColor: isDark
-                                      ? const Color(0xFF131624)
-                                      : Colors.white,
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            TextButton(
-                              onPressed: () => setState(() {
-                                _activeSsBytes = null;
-                                _decodedSsImage = null;
-                                _ssStrokes.clear();
-                              }),
-                              child: const Text('Vazgeç'),
-                            ),
-                            const SizedBox(width: 4),
-                            FilledButton.icon(
-                              onPressed: () =>
-                                  _saveAnnotatedSs(c, canvasSize),
-                              icon: const Icon(Icons.check, size: 16),
-                              label: const Text('Kaydet ve Devam Et'),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF14B8A6),
-                                foregroundColor: Colors.white,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  /// Freehand pen canvas when no SS is currently open
-  Widget _buildPenCanvasArea(
-    StudioController c,
-    StudySession sess,
-    bool isDark,
-    Color borderColor,
-  ) {
-    final strokes = sess.pageAnnotations[c.currentPdfPage] ?? [];
-    return Column(
-      children: [
-        _buildPenToolbar(
-          strokes: strokes,
-          onUndo: c.undoInkStroke,
-          onClear: c.clearPageInk,
-          isDark: isDark,
-          borderColor: borderColor,
-        ),
-        Expanded(
-          child: Listener(
-            onPointerDown: (e) {
-              _activeStroke = InkStroke(
-                points: [e.localPosition],
-                color: _penColor,
-                strokeWidth: _isHighlighter ? _penSize * 3.5 : _penSize,
-                isHighlighter: _isHighlighter,
-              );
-              c.addInkStroke(_activeStroke!);
-            },
-            onPointerMove: (e) {
-              if (_activeStroke == null) return;
-              setState(() {
-                _activeStroke!.points.add(e.localPosition);
-              });
-            },
-            onPointerUp: (_) => _activeStroke = null,
-            child: Container(
-              margin: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF131624) : Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: borderColor),
-              ),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (strokes.isEmpty)
-                    Center(
-                      child: IgnorePointer(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.screenshot_monitor,
-                                  size: 38,
-                                  color: Colors.grey.withValues(alpha: 0.45)),
-                              const SizedBox(height: 10),
-                              const Text(
-                                'Başka uygulamada video izlerken üstteki "SS Al" veya "SS Yükle" ile ekran görüntüsü alın,\nüzerine kalemle not yazıp kaydedin.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    color: Colors.grey, fontSize: 12.5),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  CustomPaint(painter: _InkPainter(strokes: strokes)),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Adjustable Pen Size, Color, Highlighter, Undo, Clear & Convert to Text
-  Widget _buildPenToolbar({
-    required List<InkStroke> strokes,
-    required VoidCallback onUndo,
-    required VoidCallback onClear,
-    required bool isDark,
-    required Color borderColor,
-  }) {
-    final c = widget.controller;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111422) : Colors.white,
-        border: Border(bottom: BorderSide(color: borderColor)),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            IconButton(
-              tooltip: 'Kalem',
-              icon: Icon(Icons.edit,
-                  size: 18,
-                  color: !_isHighlighter
-                      ? const Color(0xFF6366F1)
-                      : Colors.grey),
-              onPressed: () => setState(() => _isHighlighter = false),
-            ),
-            IconButton(
-              tooltip: 'Vurgulayıcı',
-              icon: Icon(Icons.border_color,
-                  size: 18,
-                  color: _isHighlighter
-                      ? const Color(0xFFF59E0B)
-                      : Colors.grey),
-              onPressed: () => setState(() => _isHighlighter = true),
-            ),
-            const SizedBox(width: 4),
-            for (final col in const [
-              Color(0xFFEF4444),
-              Color(0xFF3B82F6),
-              Color(0xFF10B981),
-              Color(0xFFF59E0B),
-              Color(0xFFF8FAFC),
-              Color(0xFF0F172A),
-            ])
-              GestureDetector(
-                onTap: () => setState(() => _penColor = col),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  width: 18,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    color: col,
-                    shape: BoxShape.circle,
-                    border: _penColor == col
-                        ? Border.all(color: const Color(0xFF6366F1), width: 2.5)
-                        : Border.all(color: Colors.grey.withValues(alpha: 0.4)),
-                  ),
-                ),
-              ),
-            const SizedBox(width: 10),
-            const Text('Boyut:', style: TextStyle(fontSize: 11.5, color: Colors.grey)),
-            SizedBox(
-              width: 95,
-              child: Slider(
-                value: _penSize,
-                min: 1.5,
-                max: 14.0,
-                divisions: 5,
-                onChanged: (v) => setState(() => _penSize = v),
-              ),
-            ),
-            Text('${_penSize.toStringAsFixed(0)}px',
-                style: const TextStyle(fontSize: 11)),
-            IconButton(
-              tooltip: 'Geri Al',
-              icon: const Icon(Icons.undo, size: 18),
-              onPressed: strokes.isEmpty ? null : onUndo,
-            ),
-            IconButton(
-              tooltip: 'Temizle',
-              icon: const Icon(Icons.delete_outline, size: 18),
-              onPressed: strokes.isEmpty ? null : onClear,
-            ),
-            const SizedBox(width: 4),
-            FilledButton.tonalIcon(
-              onPressed:
-                  _converting ? null : () => _convertFreehandToText(c),
-              icon: const Icon(Icons.text_fields, size: 15),
-              label: Text(_converting ? 'Çevriliyor...' : 'Yazıya Çevir',
-                  style: const TextStyle(fontSize: 11.5)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildNotesStream(
     StudioController c,
     StudySession sess,
@@ -1049,22 +1104,38 @@ class _StudioScreenState extends State<StudioScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
           child: Row(
             children: [
               Expanded(
                 child: Text(
-                  'Derlenecek Notlar & SS Kartları (${sess.blocks.length})',
+                  'Derlenecek Notlar & SS (${sess.blocks.length})',
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               TextButton.icon(
                 onPressed: () => c.addSyncedNoteBlock(text: 'Yeni not...'),
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text('Metin Ekle', style: TextStyle(fontSize: 12)),
+                icon: const Icon(Icons.add, size: 15),
+                label: const Text('Metin', style: TextStyle(fontSize: 12)),
+              ),
+              IconButton(
+                tooltip: _notesAtBottom ? 'Sağa Al' : 'Alta Al',
+                icon: Icon(
+                  _notesAtBottom
+                      ? Icons.view_sidebar_outlined
+                      : Icons.vertical_align_bottom,
+                  size: 17,
+                ),
+                onPressed: () =>
+                    setState(() => _notesAtBottom = !_notesAtBottom),
+              ),
+              IconButton(
+                tooltip: 'Notları Gizle',
+                icon: const Icon(Icons.close, size: 17),
+                onPressed: () => setState(() => _notesVisible = false),
               ),
             ],
           ),
@@ -1078,13 +1149,13 @@ class _StudioScreenState extends State<StudioScreen> {
                   ),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   itemCount: sess.blocks.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (_, idx) {
                     final b = sess.blocks[idx];
                     return Container(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: cardColor,
                         borderRadius: BorderRadius.circular(12),
@@ -1101,15 +1172,19 @@ class _StudioScreenState extends State<StudioScreen> {
                                 decoration: BoxDecoration(
                                   color: b.imageBytes != null
                                       ? const Color(0xFF10B981)
-                                      : const Color(0xFF2563EB),
+                                      : (b.pdfPage != null
+                                          ? const Color(0xFF7C3AED)
+                                          : const Color(0xFF2563EB)),
                                   borderRadius: BorderRadius.circular(5),
                                 ),
                                 child: Text(
                                   b.imageBytes != null
                                       ? 'SS + Kalem'
-                                      : (b.timestampSec != null
-                                          ? formatTimestamp(b.timestampSec!)
-                                          : 'Not'),
+                                      : (b.pdfPage != null
+                                          ? 'PDF S.${b.pdfPage}'
+                                          : (b.timestampSec != null
+                                              ? formatTimestamp(b.timestampSec!)
+                                              : 'Not')),
                                   style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 10.5,
@@ -1138,7 +1213,7 @@ class _StudioScreenState extends State<StudioScreen> {
                               child: Image.memory(
                                 b.imageBytes!,
                                 fit: BoxFit.contain,
-                                height: 180,
+                                height: 160,
                                 width: double.infinity,
                               ),
                             ),
