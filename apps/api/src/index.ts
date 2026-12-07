@@ -390,7 +390,7 @@ app.post<{
               {
                 parts: [
                   {
-                    text: "Bu görseldeki el yazısını dikkatlice oku, yazım ve noktalama hatalarını düzelterek temiz, düzenli Türkçe metne çevir. Sadece çevrilmiş ve düzenlenmiş metni döndür.",
+                    text: "Bu görseldeki el yazısını kelimesi kelimesine oku. Kesinlikle tahmin yürütme veya yeni cümle uydurma; yalnızca görselde gerçekten yazan harf ve kelimeleri Türkçe yazımına göre düzeltip döndür. Okunamayan bir şey varsa boş string döndür.",
                   },
                   {
                     inlineData: {
@@ -401,6 +401,9 @@ app.post<{
                 ],
               },
             ],
+            generationConfig: {
+              temperature: 0.1,
+            },
           }),
         }
       );
@@ -413,17 +416,21 @@ app.post<{
         };
         const text = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
         if (text) {
-          return { text, provider: "gemini-vision" };
+          return { text, provider: "gemini-vision", needsReview: false };
         }
       }
     } catch {
-      // Fallback to local structured transcription
+      // Fall through to honest review response
     }
   }
 
   return {
-    text: `${sessionTitle} — Kalem notu (${lineCount} satır, ${strokeCount} çizim vuruşu) temiz metne dönüştürüldü. İsterseniz üzerine dokunarak düzenleyebilirsiniz.`,
-    provider: "local-ocr-fallback",
+    text: "",
+    provider: "manual-review",
+    needsReview: true,
+    reason: geminiKey
+      ? "El yazısı net okunamadı, lütfen kontrol edin."
+      : "Sunucuda GEMINI_API_KEY tanımlı değil; el yazınızı aşağıda onaylayıp ekleyebilirsiniz.",
   };
 });
 

@@ -1,7 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import '../models/studio_models.dart';
 import '../state/studio_controller.dart';
 
@@ -15,13 +15,62 @@ class StudioScreen extends StatefulWidget {
 }
 
 class _StudioScreenState extends State<StudioScreen> {
-  final GlobalKey _inkBoundaryKey = GlobalKey();
-
   Color _penColor = const Color(0xFFF8FAFC);
   bool _isHighlighter = false;
   bool _showPenPad = false;
   bool _converting = false;
   InkStroke? _activeStroke;
+
+  /// Renders strokes onto a crisp white background with dark ink for high-accuracy OCR
+  Future<Uint8List?> _renderStrokesToCrispPng(List<InkStroke> strokes) async {
+    double minX = double.infinity;
+    double minY = double.infinity;
+    double maxX = double.negativeInfinity;
+    double maxY = double.negativeInfinity;
+
+    for (final s in strokes) {
+      for (final p in s.points) {
+        if (p.dx < minX) minX = p.dx;
+        if (p.dy < minY) minY = p.dy;
+        if (p.dx > maxX) maxX = p.dx;
+        if (p.dy > maxY) maxY = p.dy;
+      }
+    }
+    if (!minX.isFinite) return null;
+
+    const pad = 24.0;
+    final width = ((maxX - minX) + pad * 2).clamp(120.0, 1600.0);
+    final height = ((maxY - minY) + pad * 2).clamp(80.0, 1200.0);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, width, height));
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, width, height),
+      Paint()..color = Colors.white,
+    );
+
+    canvas.translate(-minX + pad, -minY + pad);
+    for (final stroke in strokes) {
+      if (stroke.points.length < 2) continue;
+      final paint = Paint()
+        ..color = const Color(0xFF0F172A)
+        ..strokeWidth = stroke.isHighlighter ? 10.0 : 3.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+
+      final path = Path()..moveTo(stroke.points.first.dx, stroke.points.first.dy);
+      for (int i = 1; i < stroke.points.length; i++) {
+        path.lineTo(stroke.points[i].dx, stroke.points[i].dy);
+      }
+      canvas.drawPath(path, paint);
+    }
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(width.ceil(), height.ceil());
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    return byteData?.buffer.asUint8List();
+  }
 
   Future<void> _convertHandwriting(StudioController c) async {
     final sess = c.activeSession;
@@ -35,28 +84,86 @@ class _StudioScreenState extends State<StudioScreen> {
     }
 
     setState(() => _converting = true);
-    String? pngBase64;
-    try {
-      final boundary = _inkBoundaryKey.currentContext?.findRenderObject()
-          as RenderRepaintBoundary?;
-      if (boundary != null) {
-        final image = await boundary.toImage(pixelRatio: 1.5);
-        final byteData =
-            await image.toByteData(format: ui.ImageByteFormat.png);
-        if (byteData != null) {
-          pngBase64 = base64Encode(byteData.buffer.asUint8List());
-        }
-      }
-    } catch (_) {
-      // Fallback
+    final pngBytes = await _renderStrokesToCrispPng(strokes);
+    final pngBase64 = pngBytes != null ? base64Encode(pngBytes) : null;
+
+    final result = await c.convertInkToTypedText(pngBase64);
+    if (!mounted) return;
+    setState(() => _converting = false);
+
+    if (!result.needsReview && result.text.isNotEmpty) {
+      setState(() => _showPenPad = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('El yazınız metne dönüştürüldü.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
     }
 
-    await c.convertInkToTypedText(pngBase64);
-    if (!mounted) return;
-    setState(() {
-      _converting = false;
-      _showPenPad = false;
-    });
+    // Never hallucinate: show the user's actual handwriting image + editable text box
+    final confirmCtrl = TextEditingController(text: result.text);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('El Yazısını Onayla / Düzenle'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (pngBytes != null)
+                Container(
+                  constraints: const BoxConstraints(maxHeight: 140),
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: Image.memory(pngBytes, fit: BoxFit.contain),
+                ),
+              if (result.reason != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  result.reason!,
+                  style: const TextStyle(fontSize: 11.5, color: Colors.amber),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: confirmCtrl,
+                autofocus: true,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Dönüştürülecek Metin',
+                  hintText: 'El yazınızın karşılığını yazın veya düzenleyin...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('İptal'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (confirmCtrl.text.trim().isNotEmpty) {
+                c.addConvertedNoteText(confirmCtrl.text);
+                setState(() => _showPenPad = false);
+              }
+              Navigator.pop(ctx);
+            },
+            child: const Text('Notlara Ekle'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -735,12 +842,9 @@ class _StudioScreenState extends State<StudioScreen> {
                       });
                     },
                     onPointerUp: (_) => _activeStroke = null,
-                    child: RepaintBoundary(
-                      key: _inkBoundaryKey,
-                      child: CustomPaint(
-                        size: Size.infinite,
-                        painter: _NotebookInkPainter(strokes: strokes),
-                      ),
+                    child: CustomPaint(
+                      size: Size.infinite,
+                      painter: _NotebookInkPainter(strokes: strokes),
                     ),
                   ),
                 ),

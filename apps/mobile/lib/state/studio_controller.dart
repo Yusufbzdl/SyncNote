@@ -414,26 +414,18 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Groups strokes into approximate lines and calls /api/ai/handwriting
-  Future<String> convertInkToTypedText(String? pngBase64) async {
+  /// Calls /api/ai/handwriting without fabricating text on failure
+  Future<({String text, bool needsReview, String? reason})>
+      convertInkToTypedText(String? pngBase64) async {
     final sess = activeSession;
-    if (sess == null) return '';
-    final strokes = sess.pageAnnotations[_currentPdfPage] ?? [];
-    if (strokes.isEmpty) return '';
-
-    // Estimate distinct vertical lines from stroke Y centers
-    final yCenters = <double>[];
-    for (final s in strokes) {
-      if (s.points.isEmpty) continue;
-      final avgY =
-          s.points.map((p) => p.dy).reduce((a, b) => a + b) / s.points.length;
-      if (yCenters.every((y) => (y - avgY).abs() > 28)) {
-        yCenters.add(avgY);
-      }
+    if (sess == null) {
+      return (text: '', needsReview: true, reason: 'Aktif oturum yok.');
     }
-    final lineCount = yCenters.isEmpty ? 1 : yCenters.length;
+    final strokes = sess.pageAnnotations[_currentPdfPage] ?? [];
+    if (strokes.isEmpty) {
+      return (text: '', needsReview: true, reason: 'Çizim bulunamadı.');
+    }
 
-    String convertedText = '';
     try {
       final res = await http
           .post(
@@ -442,24 +434,35 @@ class StudioController extends ChangeNotifier {
             body: jsonEncode({
               'imageBase64': pngBase64,
               'strokeCount': strokes.length,
-              'lineCount': lineCount,
               'sessionTitle': sess.title,
             }),
           )
-          .timeout(const Duration(seconds: 6));
+          .timeout(const Duration(seconds: 8));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
-        convertedText = (data['text'] ?? '').toString().trim();
+        final text = (data['text'] ?? '').toString().trim();
+        final needsReview = data['needsReview'] == true || text.isEmpty;
+        final reason = data['reason']?.toString();
+        if (!needsReview && text.isNotEmpty) {
+          addConvertedNoteText(text);
+        }
+        return (text: text, needsReview: needsReview, reason: reason);
       }
     } catch (_) {
-      // Offline fallback below
+      // API unreachable -> let user review/confirm instead of hallucinating
     }
 
-    if (convertedText.isEmpty) {
-      convertedText =
-          '${sess.title} — El yazısı notu ($lineCount satır) klavye metnine çevrildi.';
-    }
+    return (
+      text: '',
+      needsReview: true,
+      reason:
+          'Otomatik el yazısı tanıma servisine ulaşılamadı. El yazınıza bakarak metni aşağıda onaylayabilirsiniz.',
+    );
+  }
 
+  void addConvertedNoteText(String text) {
+    final sess = activeSession;
+    if (sess == null || text.trim().isEmpty) return;
     sess.blocks.add(
       NoteBlock(
         id: 'b-ocr-${DateTime.now().microsecondsSinceEpoch}',
@@ -468,13 +471,12 @@ class StudioController extends ChangeNotifier {
             ? _currentVideoTime
             : null,
         pdfPage: _activeMediaTab == ActiveMediaTab.pdf ? _currentPdfPage : null,
-        text: convertedText,
+        text: text.trim(),
       ),
     );
-    strokes.clear();
+    sess.pageAnnotations[_currentPdfPage]?.clear();
     _syncSession(sess);
     notifyListeners();
-    return convertedText;
   }
 
   /// Cleans punctuation, spacing and capitalizes sentences in a note block
